@@ -1,4 +1,4 @@
-const VERSION = "v90";
+const VERSION = "v91";
 const CACHE = `news-${VERSION}`;
 
 const SHELL = [
