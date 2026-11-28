@@ -490,7 +490,7 @@ test("an article whose feed has no picture takes its page's share picture, once"
   const items = (await api(worker, env, "/api/feed", { tab: "sources" })).json.items;
   assert.deepEqual(items.map((entry) => entry.image), [`/api/image/${items[0].id}`, null]);
   const pages = calls.filter((request) => /\/[12]$/.test(request.url)).length;
-  assert.equal(await posters(env, now), 0);
+  assert.equal(await posters(env), 0);
   assert.equal(calls.filter((request) => /\/[12]$/.test(request.url)).length, pages);
   env.DB.sqlite.prepare("UPDATE articles SET image = '' WHERE title = 'Story 1'").run();
   feedImage = '<enclosure url="https://plain.example/feed1.jpg" type="image/jpeg"/>';

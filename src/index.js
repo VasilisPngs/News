@@ -261,7 +261,7 @@ async function seed(env, id) {
   if (!topic) return;
   await suggest(env, topic, now);
   for (const owner of await tryCandidates(env, now, id)) await refresh(env, now, { owner });
-  await Promise.all([icons(env), posters(env, now), rescore(env, now)]);
+  await Promise.all([icons(env), posters(env), rescore(env, now)]);
 }
 
 async function topicsRoute(request, env, ctx) {
@@ -338,7 +338,7 @@ async function sourcesRoute(request, env, ctx) {
   if (await env.DB.prepare("SELECT 1 AS hit FROM sources WHERE id = ?1").bind(created).first("hit")) {
     background(
       ctx,
-      refresh(env, Date.now(), { owner: created }).then(() => Promise.all([icons(env), posters(env, Date.now())])),
+      refresh(env, Date.now(), { owner: created }).then(() => Promise.all([icons(env), posters(env)])),
       "/sources"
     );
   }
@@ -489,7 +489,7 @@ async function refreshRoute(request, env) {
   const body = await readJson(request);
   const now = Date.now();
   const { added } = await refresh(env, now, { hidden: body.tab === "foryou" ? 1 : 0 });
-  await posters(env, now);
+  await posters(env);
   return json({ added });
 }
 
@@ -648,7 +648,7 @@ export async function backfill(env, now) {
   return rows.length;
 }
 
-export async function posters(env, _now) {
+export async function posters(env) {
   const rows = (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN).all()).results;
   const found = await Promise.all(rows.map((row) => pageImage(row.url)));
   if (rows.length) await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND image IS NULL").bind(row.id, found[index])));
@@ -879,7 +879,7 @@ export default {
         const { touched } = await refresh(env, now);
         await notify(env, now, touched);
         await backfill(env, now);
-        await posters(env, now);
+        await posters(env);
         await suggestNext(env, now);
         const pooled = await tryCandidates(env, now);
         const hourly = new Date(now).getUTCMinutes() < 2;
