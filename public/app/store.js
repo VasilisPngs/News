@@ -84,6 +84,7 @@ export function feed(tab, source = null) {
 }
 
 const failed = new Set();
+const generations = new Map();
 
 export const feedFailed = (tab, source = null) => failed.has(feedKey(tab, source));
 
@@ -91,27 +92,39 @@ export function loadFeed(tab, source = null, force = false) {
   const key = feedKey(tab, source);
   const current = feed(tab, source);
   if (!force && current && current.fresh && Date.now() - current.at < STALE_MS) return Promise.resolve(current);
-  if (loading.has(key)) return loading.get(key);
+  if (!force && loading.has(key)) return loading.get(key);
+  const gen = (generations.get(key) || 0) + 1;
+  generations.set(key, gen);
   const request = post("/api/feed", { tab, source })
     .then(({ items = [], more }) => {
+      if (generations.get(key) !== gen) return feeds.get(key);
       const previous = feeds.get(key);
       const last = items.at(-1);
       const older = more !== undefined && previous && last ? previous.items.filter((item) => item.published < last.published || (item.published === last.published && item.id < last.id)) : [];
       const next = { items: [...items, ...older], at: Date.now(), fresh: true, more: older.length ? previous.more !== false : Boolean(more), stored: items.length };
       const recovered = failed.delete(key);
       feeds.set(key, next);
-      writeJson(`news.feed.${key}`, { items, at: next.at });
+      writeJson(`news.feed.${key}`, { items, at: next.at, more: Boolean(more) });
       if (recovered || !previous || JSON.stringify(previous.items) !== JSON.stringify(next.items)) changed();
       return next;
     })
     .catch((error) => {
-      if (!failed.has(key)) {
-        failed.add(key);
-        if (!feeds.has(key)) changed();
+      if (generations.get(key) === gen) {
+        const existing = feeds.get(key);
+        if (existing && existing.more === undefined) {
+          feeds.set(key, { ...existing, more: false });
+          changed();
+        }
+        if (!failed.has(key)) {
+          failed.add(key);
+          if (!feeds.has(key)) changed();
+        }
       }
       throw error;
     })
-    .finally(() => loading.delete(key));
+    .finally(() => {
+      if (loading.get(key) === request) loading.delete(key);
+    });
   loading.set(key, request);
   return request;
 }
@@ -163,16 +176,25 @@ export async function deleteTopic(id) {
 
 export async function addSource(url) {
   const before = new Set(state.sources.map((source) => source.id));
-  setState(await post("/api/sources", { action: "add", url }));
-  const added = state.sources.find((source) => !before.has(source.id));
+  const next = await post("/api/sources", { action: "add", url });
+  const added = (next.sources || []).find((source) => !before.has(source.id));
+  if (added) writeLocal("news.source", null);
+  setState(next);
   warmSources(added && added.id);
   warmForYou();
   return added || null;
 }
 
 export async function renameSource(id, title) {
+  const previous = state.sources.find((source) => source.id === id)?.title;
   setState(await post("/api/sources", { action: "rename", id, title }));
+  const updated = state.sources.find((source) => source.id === id)?.title;
+  if (previous && updated && previous !== updated) {
+    patch((items) => items.map((item) => (item.source === previous ? { ...item, source: updated } : item)));
+  }
   loadFeed("sources", null, true).catch(() => {});
+  if (feeds.has(`sources:${id}`)) loadFeed("sources", id, true).catch(() => {});
+  if (feeds.has("saved")) loadFeed("saved", null, true).catch(() => {});
   loadFeed("foryou", null, true).catch(() => {});
 }
 
@@ -191,7 +213,7 @@ function patch(update) {
   for (const [key, current] of feeds) {
     const items = update(current.items.map((item) => ({ ...item })), key).filter(Boolean);
     feeds.set(key, { ...current, items });
-    writeJson(`news.feed.${key}`, { items: items.slice(0, current.stored ?? items.length), at: current.at });
+    writeJson(`news.feed.${key}`, { items: items.slice(0, current.stored ?? items.length), at: current.at, more: Boolean(current.more) });
   }
   changed();
 }
@@ -213,12 +235,27 @@ export async function pullRefresh(tab, source) {
 export function markOpened(article) {
   patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items.map((item) => (item.id === article.id ? { ...item, opened: true } : item))));
   beacon({ id: article.id, action: "open" });
-  writeJson(DWELL_KEY, { id: article.id, at: Date.now() });
+  const now = Date.now();
+  writeJson(DWELL_KEY, { id: article.id, openedAt: now, at: document.visibilityState === "hidden" ? now : null });
+}
+
+export function startDwell() {
+  const pending = readJson(DWELL_KEY);
+  if (!pending || typeof pending.id !== "string" || Number.isFinite(pending.at)) return;
+  if (Date.now() - (pending.openedAt || 0) > 10000) {
+    writeLocal(DWELL_KEY, null);
+    return;
+  }
+  writeJson(DWELL_KEY, { ...pending, at: Date.now() });
 }
 
 export function finishDwell(minimum = 0) {
   const pending = readJson(DWELL_KEY);
-  if (!pending || typeof pending.id !== "string" || !Number.isFinite(pending.at)) return;
+  if (!pending || typeof pending.id !== "string") return;
+  if (!Number.isFinite(pending.at)) {
+    if (minimum && Date.now() - (pending.openedAt || 0) >= minimum) writeLocal(DWELL_KEY, null);
+    return;
+  }
   const elapsed = Date.now() - pending.at;
   if (elapsed < minimum) return;
   writeLocal(DWELL_KEY, null);
@@ -226,12 +263,26 @@ export function finishDwell(minimum = 0) {
 }
 
 export async function articleAction(article, action) {
-  if (action === "less") patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items));
-  else if (action === "save") patch((items, key) => (key === "saved" && !items.some((item) => item.id === article.id) ? [{ ...article, saved: true }, ...items] : items).map((item) => (item.id === article.id ? { ...item, saved: true } : item)));
-  else if (action === "unsave") patch((items, key) => (key === "saved" ? items.filter((item) => item.id !== article.id) : items.map((item) => (item.id === article.id ? { ...item, saved: false } : item))));
+  const snapshot = new Map([...feeds].map(([key, value]) => [key, { ...value, items: value.items.map((item) => ({ ...item })) }]));
+  if (action === "save") {
+    patch((items, key) => (key === "saved" && !items.some((item) => item.id === article.id) ? [{ ...article, saved: true }, ...items] : items).map((item) => (item.id === article.id ? { ...item, saved: true } : item)));
+  } else if (action === "unsave") {
+    patch((items, key) => (key === "saved" ? items : items.map((item) => (item.id === article.id ? { ...item, saved: false } : item))));
+  }
   try {
     await post("/api/article", { id: article.id, action });
-  } finally {
-    if (action === "save" || action === "unsave") loadFeed("saved", null, true).catch(() => {});
+  } catch (error) {
+    for (const [key, previous] of snapshot) {
+      feeds.set(key, previous);
+      writeJson(`news.feed.${key}`, { items: previous.items.slice(0, previous.stored ?? previous.items.length), at: previous.at, more: Boolean(previous.more) });
+    }
+    if (action === "save" || action === "unsave") changed();
+    throw error;
   }
+  if (action === "less") {
+    patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items));
+  } else if (action === "unsave") {
+    patch((items, key) => (key === "saved" ? items.filter((item) => item.id !== article.id) : items));
+  }
+  if (action === "save" || action === "unsave") loadFeed("saved", null, true).catch(() => {});
 }

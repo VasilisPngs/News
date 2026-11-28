@@ -20,20 +20,25 @@ function database() {
       return { success: true, meta: { changes: info.changes } };
     }
   });
+  let queue = Promise.resolve();
   return {
     sqlite: db,
     prepare: (sql) => statement(sql),
-    batch: async (statements) => {
-      db.exec("BEGIN");
-      try {
-        const results = [];
-        for (const item of statements) results.push(await item.all());
-        db.exec("COMMIT");
-        return results;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
+    batch: (statements) => {
+      const run = queue.then(async () => {
+        db.exec("BEGIN");
+        try {
+          const results = [];
+          for (const item of statements) results.push(await item.all());
+          db.exec("COMMIT");
+          return results;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      });
+      queue = run.catch(() => {});
+      return run;
     }
   };
 }

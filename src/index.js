@@ -112,15 +112,13 @@ async function state(env) {
   return { topics: topics.results, sources: sources.results, pushKey: publicKey(key) };
 }
 
-const addFeed = (env, url, owner) => env.DB.prepare("INSERT OR IGNORE INTO feeds (url, owner, fetched_at) VALUES (?1, ?2, 0)").bind(url, owner);
-
 function background(ctx, work, route) {
   ctx.waitUntil(work.catch((error) => logError({ kind: "background", message: String(error && error.message), route })));
 }
 
 const unpool = (env, topic) => [
   env.DB.prepare("DELETE FROM candidates WHERE topic = ?1").bind(topic),
-  env.DB.prepare("DELETE FROM articles WHERE saved_at IS NULL AND owner IN (SELECT id FROM sources WHERE hidden = 1 AND topic = ?1)").bind(topic),
+  env.DB.prepare("DELETE FROM articles WHERE +saved_at IS NULL AND owner IN (SELECT id FROM sources WHERE hidden = 1 AND topic = ?1)").bind(topic),
   env.DB.prepare("DELETE FROM feeds WHERE owner IN (SELECT id FROM sources WHERE hidden = 1 AND topic = ?1)").bind(topic),
   env.DB.prepare("DELETE FROM sources WHERE hidden = 1 AND topic = ?1").bind(topic)
 ];
@@ -170,6 +168,7 @@ async function suggest(env, topic, now) {
     text = replyText(result);
   } catch (error) {
     console.error(JSON.stringify({ suggest_failed: String(error && error.message).slice(0, 200) }));
+    return 0;
   }
   const listed = targets(text);
   if (!listed.length && raw) console.error(JSON.stringify({ suggest_empty: JSON.stringify(raw).slice(0, 600) }));
@@ -224,11 +223,12 @@ const reopen = (env, topic) =>
     .bind(topic, POOL_MIN, SUGGEST_ROUNDS * SUGGEST_COUNT)
     .run();
 
-export async function tryCandidates(env, now = Date.now()) {
+export async function tryCandidates(env, now = Date.now(), topic = null) {
   const rows = (
-    await env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1")
-      .bind(POOL_PER_RUN)
-      .all()
+    await (topic
+      ? env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 AND c.topic = ?2 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN, topic)
+      : env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
+    ).all()
   ).results;
   const added = [];
   for (const row of rows) {
@@ -237,18 +237,19 @@ export async function tryCandidates(env, now = Date.now()) {
     const fits = fresh ? await judge(env, row.name, found.items, now) : false;
     if (fits === null) break;
     const statements = [env.DB.prepare("UPDATE candidates SET tried = 1 WHERE topic = ?1 AND target = ?2").bind(row.topic, row.target)];
+    let candidateId = null;
     if (fits) {
-      const id = crypto.randomUUID();
+      candidateId = crypto.randomUUID();
       const site = found.site || new URL(found.feed).origin;
       statements.push(
         env.DB.prepare(
-          "INSERT INTO sources (id, title, site, feed, position, created_at, icon, hidden, topic) SELECT ?1, ?2, ?3, ?4, 0, ?5, ?6, 1, ?7 WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?7)"
-        ).bind(id, cleanName(found.title) || new URL(site).hostname.replace(/^www\./, ""), site, found.feed, now, found.icon || null, row.topic),
-        env.DB.prepare("INSERT OR IGNORE INTO feeds (url, owner, fetched_at) SELECT ?1, ?2, 0 WHERE EXISTS (SELECT 1 FROM sources WHERE id = ?2)").bind(found.feed, id)
+          "INSERT OR IGNORE INTO sources (id, title, site, feed, position, created_at, icon, hidden, topic) SELECT ?1, ?2, ?3, ?4, 0, ?5, ?6, 1, ?7 WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?7)"
+        ).bind(candidateId, cleanName(found.title) || new URL(site).hostname.replace(/^www\./, ""), site, found.feed, now, found.icon || null, row.topic),
+        env.DB.prepare("INSERT OR IGNORE INTO feeds (url, owner, fetched_at) SELECT ?1, ?2, 0 WHERE EXISTS (SELECT 1 FROM sources WHERE id = ?2)").bind(found.feed, candidateId)
       );
-      added.push(id);
     }
     await env.DB.batch(statements);
+    if (candidateId && (await env.DB.prepare("SELECT 1 AS hit FROM sources WHERE id = ?1").bind(candidateId).first("hit"))) added.push(candidateId);
     if (!(await env.DB.prepare("SELECT 1 AS hit FROM candidates WHERE topic = ?1 AND tried = 0 LIMIT 1").bind(row.topic).first("hit"))) await reopen(env, row.topic);
   }
   return added;
@@ -259,7 +260,7 @@ async function seed(env, id) {
   const topic = await env.DB.prepare("SELECT id, name FROM topics WHERE id = ?1").bind(id).first();
   if (!topic) return;
   await suggest(env, topic, now);
-  for (const owner of await tryCandidates(env, now)) await refresh(env, now, { owner });
+  for (const owner of await tryCandidates(env, now, id)) await refresh(env, now, { owner });
   await Promise.all([icons(env), posters(env, now), rescore(env, now)]);
 }
 
@@ -296,7 +297,7 @@ async function sourcesRoute(request, env, ctx) {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sources WHERE id = ?1").bind(id),
       env.DB.prepare("DELETE FROM feeds WHERE owner = ?1").bind(id),
-      env.DB.prepare("DELETE FROM articles WHERE owner = ?1 AND saved_at IS NULL").bind(id)
+      env.DB.prepare("DELETE FROM articles WHERE owner = ?1 AND +saved_at IS NULL").bind(id)
     ]);
     return json(await state(env));
   }
@@ -314,16 +315,17 @@ async function sourcesRoute(request, env, ctx) {
   if (body.action !== "add") return json({ error: "invalid_action" }, 400);
   const found = await discover(body.url);
   if (!found) return json({ error: "no_feed" }, 422);
-  const duplicate = await env.DB.prepare("SELECT id, hidden FROM sources WHERE feed = ?1").bind(found.feed).first();
+  const duplicate = await env.DB.prepare("SELECT id, hidden, topic FROM sources WHERE feed = ?1").bind(found.feed).first();
   if (duplicate && duplicate.hidden) {
     await env.DB.prepare("UPDATE sources SET hidden = 0, topic = NULL, position = (SELECT COALESCE(MAX(position) + 1, 0) FROM sources WHERE hidden = 0) WHERE id = ?1").bind(duplicate.id).run();
+    if (duplicate.topic) await reopen(env, duplicate.topic);
   }
   if (duplicate) return json(await state(env));
   const created = crypto.randomUUID();
   const site = found.site || new URL(found.feed).origin;
   const title = cleanName(found.title) || new URL(site).hostname.replace(/^www\./, "");
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO sources (id, title, site, feed, position, created_at, icon) VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position) + 1, 0) FROM sources), ?5, ?6)").bind(
+    env.DB.prepare("INSERT OR IGNORE INTO sources (id, title, site, feed, position, created_at, icon) VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position) + 1, 0) FROM sources WHERE hidden = 0), ?5, ?6)").bind(
       created,
       title,
       site,
@@ -331,13 +333,15 @@ async function sourcesRoute(request, env, ctx) {
       Date.now(),
       found.icon || null
     ),
-    addFeed(env, found.feed, created)
+    env.DB.prepare("INSERT OR IGNORE INTO feeds (url, owner, fetched_at) SELECT ?1, ?2, 0 WHERE EXISTS (SELECT 1 FROM sources WHERE id = ?2)").bind(found.feed, created)
   ]);
-  background(
-    ctx,
-    refresh(env, Date.now(), { owner: created }).then(() => Promise.all([icons(env), posters(env, Date.now())])),
-    "/sources"
-  );
+  if (await env.DB.prepare("SELECT 1 AS hit FROM sources WHERE id = ?1").bind(created).first("hit")) {
+    background(
+      ctx,
+      refresh(env, Date.now(), { owner: created }).then(() => Promise.all([icons(env), posters(env, Date.now())])),
+      "/sources"
+    );
+  }
   return json(await state(env));
 }
 
@@ -404,8 +408,9 @@ async function feedRoute(request, env) {
     const owner = typeof body.source === "string" && body.source ? body.source : null;
     const before = body.before && Number.isFinite(body.before.at) && typeof body.before.id === "string" ? body.before : null;
     const params = [SOURCES_LIMIT, ...(owner ? [owner] : []), ...(before ? [before.at, before.id] : [])];
+    const whereOwner = owner ? "a.owner = ?2 AND s.hidden = 0" : "a.owner IN (SELECT id FROM sources WHERE hidden = 0)";
     const rows = await env.DB.prepare(
-      `SELECT a.id, a.title, a.url, s.title AS source, s.icon, a.published_at, a.opened_at, a.saved_at, a.image FROM articles a JOIN sources s ON s.id = a.owner WHERE a.owner IN (SELECT id FROM sources WHERE hidden = 0${owner ? " AND id = ?2" : ""})${before ? ` AND (a.published_at, a.id) < (?${params.length - 1}, ?${params.length})` : ""} ORDER BY a.published_at DESC, a.id DESC LIMIT ?1`
+      `SELECT a.id, a.title, a.url, s.title AS source, s.icon, a.published_at, a.opened_at, a.saved_at, a.image FROM articles a JOIN sources s ON s.id = a.owner WHERE ${whereOwner}${before ? ` AND (a.published_at, a.id) < (?${params.length - 1}, ?${params.length})` : ""} ORDER BY a.published_at DESC, a.id DESC LIMIT ?1`
     )
       .bind(...params)
       .all();
@@ -494,7 +499,10 @@ async function imageRoute(request, env) {
   if (!source) return json({ error: "not_found" }, 404);
   const accept = request.headers.get("accept") || "";
   const format = /image\/avif/.test(accept) ? "avif" : /image\/webp/.test(accept) ? "webp" : null;
-  const resized = await fetch(source, { cf: { image: { width: THUMBNAIL, height: THUMBNAIL, fit: "cover", ...(format && { format }) } } }).catch(() => null);
+  const resized = await fetch(source, {
+    cf: { image: { width: THUMBNAIL, height: THUMBNAIL, fit: "cover", ...(format && { format }) } },
+    signal: AbortSignal.timeout(8000)
+  }).catch(() => null);
   const outcome = resized && resized.headers.get("cf-resized");
   if (resized && resized.ok && outcome && !outcome.includes("err=")) {
     return new Response(resized.body, { headers: { "content-type": resized.headers.get("content-type"), "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`, vary: "accept" } });
@@ -610,20 +618,38 @@ async function ingest(env, now, additions) {
 }
 
 export async function backfill(env, now) {
+  let topicsEmbedded = false;
+  const unembeddedTopics = (await env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL").all()).results;
+  if (unembeddedTopics.length > 0) {
+    const topicVectors = await embed(env, unembeddedTopics.map((topic) => topic.name));
+    if (topicVectors.length === unembeddedTopics.length) {
+      await env.DB.batch(
+        unembeddedTopics.map((topic, index) => env.DB.prepare("UPDATE topics SET vector = ?2 WHERE id = ?1").bind(topic.id, encodeVector(topicVectors[index])))
+      );
+      topicsEmbedded = true;
+    }
+  }
   const rows = (await env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH).all()).results;
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) {
+    if (topicsEmbedded) await rescore(env, now);
+    return 0;
+  }
   const scored = await enrich(env, now, rows);
-  if (!scored) return 0;
+  if (!scored) {
+    if (topicsEmbedded) await rescore(env, now);
+    return 0;
+  }
   await env.DB.batch(
     rows.map((row, index) =>
       env.DB.prepare("UPDATE articles SET story = ?2, tokens = ?3, vector = ?4, affinity = ?5 WHERE id = ?1").bind(row.id, scored[index].story, scored[index].words, scored[index].vector, scored[index].affinity)
     )
   );
+  if (topicsEmbedded) await rescore(env, now);
   return rows.length;
 }
 
-export async function posters(env, now) {
-  const rows = (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL AND seen_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - RETENTION_MS, POSTERS_PER_RUN).all()).results;
+export async function posters(env, _now) {
+  const rows = (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN).all()).results;
   const found = await Promise.all(rows.map((row) => pageImage(row.url)));
   if (rows.length) await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND image IS NULL").bind(row.id, found[index])));
   return rows.length;
@@ -675,7 +701,11 @@ export async function refresh(env, now, { owner = null, hidden = null } = {}) {
       : await env.DB.prepare("SELECT * FROM feeds WHERE fetched_at + ?2 * (1 << MIN(failures, ?3)) <= ?1 ORDER BY fetched_at LIMIT ?4").bind(now, FEED_INTERVAL_MS, MAX_BACKOFF, FEEDS_PER_RUN).all();
   const feeds = due.results;
   if (feeds.length === 0) return { added: 0, touched: new Set() };
-  const pages = await Promise.all(feeds.map((feed) => download(feed.url, conditional(feed)).catch((error) => ({ status: 0, text: "", error: String(error && error.message) }))));
+  const [pages, followedRows] = await Promise.all([
+    Promise.all(feeds.map((feed) => download(feed.url, conditional(feed)).catch((error) => ({ status: 0, text: "", error: String(error && error.message) })))),
+    env.DB.prepare("SELECT id FROM sources WHERE hidden = 0").all()
+  ]);
+  const followed = new Set(followedRows.results.map((row) => row.id));
   const updates = [];
   const found = new Map();
   for (const [index, feed] of feeds.entries()) {
@@ -692,17 +722,33 @@ export async function refresh(env, now, { owner = null, hidden = null } = {}) {
     updates.push(env.DB.prepare("UPDATE feeds SET fetched_at = ?2, failures = 0, etag = ?3, modified = ?4 WHERE url = ?1").bind(feed.url, now, page.etag || null, page.modified || null));
     for (const entry of parseFeed(page.text, page.url, now).items) {
       const id = await hashId(entry.url);
-      found.getOrInsert(id, { id, feed, item: entry });
+      const existing = found.get(id);
+      if (!existing || (!followed.has(existing.feed.owner) && followed.has(feed.owner))) {
+        found.set(id, { id, feed, item: entry });
+      }
     }
   }
   const known = new Map();
   for (const ids of chunks([...found.keys()], MAX_PARAMS)) {
-    const rows = await env.DB.prepare(`SELECT id, image FROM articles WHERE id IN (${slots(ids.length)})`).bind(...ids).all();
-    for (const row of rows.results) known.set(row.id, row.image);
+    const rows = await env.DB.prepare(`SELECT id, owner, image FROM articles WHERE id IN (${slots(ids.length)})`).bind(...ids).all();
+    for (const row of rows.results) known.set(row.id, row);
   }
   const additions = [...found.values()].filter((entry) => !known.has(entry.id));
   for (const entry of found.values()) {
-    if (known.has(entry.id) && !known.get(entry.id) && entry.item.image) updates.push(env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND (image IS NULL OR image = '')").bind(entry.id, entry.item.image));
+    const stored = known.get(entry.id);
+    if (!stored) continue;
+    if (!stored.image && entry.item.image) {
+      updates.push(env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND (image IS NULL OR image = '')").bind(entry.id, entry.item.image));
+    }
+    if (!followed.has(stored.owner) && followed.has(entry.feed.owner)) {
+      updates.push(
+        env.DB.prepare("UPDATE articles SET owner = ?2, source = ?3 WHERE id = ?1").bind(
+          entry.id,
+          entry.feed.owner,
+          entry.item.source || new URL(entry.item.url).hostname.replace(/^www\./, "")
+        )
+      );
+    }
   }
   const touched = additions.length ? await ingest(env, now, additions) : new Set();
   await env.DB.batch(updates);
@@ -736,7 +782,7 @@ export async function notify(env, now, touched) {
   if (part < used) return null;
   const stories = [...touched].slice(0, MAX_PARAMS);
   const covered = await env.DB.prepare(
-    `SELECT story, COUNT(DISTINCT owner) AS coverage FROM articles WHERE story IN (${slots(stories.length, 3)}) AND published_at > ?1 AND story NOT IN (SELECT story FROM articles WHERE notified_at IS NOT NULL) AND story NOT IN (SELECT story FROM articles WHERE hidden_at IS NOT NULL) GROUP BY story HAVING coverage >= ?2`
+    `SELECT a.story, COUNT(DISTINCT a.owner) AS coverage FROM articles a WHERE a.story IN (${slots(stories.length, 3)}) AND a.published_at > ?1 AND NOT EXISTS (SELECT 1 FROM articles x WHERE x.story = a.story AND x.notified_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM articles x WHERE x.story = a.story AND x.hidden_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM articles x WHERE x.story = a.story AND x.opened_at IS NOT NULL) GROUP BY a.story HAVING coverage >= ?2`
   )
     .bind(now - NOTIFY_SPAN_MS, needed, ...stories)
     .all();
@@ -749,7 +795,7 @@ export async function notify(env, now, touched) {
     )
       .bind(story)
       .first();
-    if (!lead || lead.affinity < bar || now - lead.published_at > NOTIFY_FRESH_MS) continue;
+    if (!lead || lead.affinity <= 0 || lead.affinity < bar || now - lead.published_at > NOTIFY_FRESH_MS) continue;
     if (!best || lead.affinity > best.lead.affinity) best = { story, lead };
   }
   if (!best) return null;
@@ -764,17 +810,20 @@ export async function notify(env, now, touched) {
     silent: false
   };
   const gone = [];
+  let delivered = 0;
   await Promise.all(
     subscriptions.results.map(async (subscription) => {
       try {
         const response = await sendPush(jwk, subscription, notification, origin);
-        if (response.status === 404 || response.status === 410) gone.push(subscription.endpoint);
-        else if (!response.ok) console.error(JSON.stringify({ push_failed: response.status }));
+        if (response.ok) delivered += 1;
+        else if (response.status === 404 || response.status === 410) gone.push(subscription.endpoint);
+        else console.error(JSON.stringify({ push_failed: response.status }));
       } catch (error) {
         console.error(JSON.stringify({ push_failed: String(error && error.message).slice(0, 200) }));
       }
     })
   );
+  if (delivered === 0 && gone.length === 0) return null;
   await env.DB.batch([
     env.DB.prepare("UPDATE articles SET notified_at = ?2 WHERE story = ?1").bind(best.story, now),
     setMeta(env, counter, part + 1),
@@ -807,7 +856,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/signin") return Response.redirect(new URL("/", url));
     const picture = PICTURE.test(url.pathname);
-    const route = picture ? imageRoute : ROUTES[url.pathname];
+    const route = picture ? imageRoute : Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
     if (!route) return json({ error: "not_found" }, 404);
     if (request.method !== (picture ? "GET" : "POST")) return json({ error: "method_not_allowed" }, 405);
     const site = request.headers.get("sec-fetch-site");

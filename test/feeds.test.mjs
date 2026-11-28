@@ -77,10 +77,16 @@ test("Atom entries take the alternate link and the published time", () => {
   );
 });
 
-test("feed detection and site addresses", () => {
+test("feed detection, self-closing tags and site addresses", () => {
   assert.equal(looksLikeFeed('<?xml version="1.0"?>\n<!-- generator --><rss version="2.0">'), true);
+  assert.equal(looksLikeFeed('<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="/rss.xsl"?><rss version="2.0">'), true);
+  assert.equal(looksLikeFeed('<!-- comment --><?xml version="1.0"?><!DOCTYPE rss PUBLIC "-//Netscape//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd"><rss version="0.91">'), true);
   assert.equal(looksLikeFeed("<feed xmlns='http://www.w3.org/2005/Atom'>"), true);
   assert.equal(looksLikeFeed("<!doctype html><html>"), false);
+  const withSelfClosingLink = `<?xml version="1.0"?><rss version="2.0"><channel><title>Hub</title><link rel="hub" href="https://pubsub.example/" /><link>https://hub.example/</link><item><title>Story</title><link rel="enclosure" href="https://hub.example/a.mp3" /><description>Body text</description><link>https://hub.example/story-1</link></item></channel></rss>`;
+  const parsed = parseFeed(withSelfClosingLink, "https://hub.example/rss", NOW);
+  assert.equal(parsed.site, "https://hub.example/");
+  assert.equal(parsed.items[0].url, "https://hub.example/story-1");
   assert.equal(normalizeSite("gazzetta.gr"), "https://gazzetta.gr/");
   assert.equal(normalizeSite("http://blog.example/path"), "http://blog.example/path");
   assert.equal(normalizeSite("javascript:alert(1)"), "");

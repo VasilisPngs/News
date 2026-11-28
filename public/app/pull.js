@@ -71,7 +71,10 @@ function refresh() {
 addEventListener(
   "touchstart",
   (event) => {
-    if (!key || busy || scrollY > 0 || event.touches.length !== 1 || document.querySelector("dialog[open]")) return reset();
+    if (!key || busy || scrollY > 0 || event.touches.length !== 1 || document.querySelector("dialog[open]")) {
+      if (fraction) place(0, true);
+      return reset();
+    }
     start = { x: event.touches[0].clientX, y: event.touches[0].clientY, vertical: null };
   },
   { passive: true }

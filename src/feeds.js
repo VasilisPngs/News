@@ -7,7 +7,7 @@ const FETCH_TIMEOUT_MS = 8000;
 const MAX_BYTES = 2_000_000;
 const AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const FEED_TYPES = /application\/(rss|atom)\+xml|application\/feed\+json/i;
+const FEED_TYPES = /application\/(rss|atom)\+xml/i;
 const GUESSES = ["/feed", "/rss", "/rss.xml", "/feed.xml", "/atom.xml", "/index.xml", "/feed/"];
 const ICON_REL = /(^|\s)(icon|apple-touch-icon(-precomposed)?)(\s|$)/;
 const ICON_MIN = 48;
@@ -38,13 +38,19 @@ function clean(value) {
 }
 
 function blocks(text, name) {
-  const open = new RegExp(`<${name}(?=[\\s>])`, "gi");
+  const open = new RegExp(`<${name}(?=[\\s>/])`, "gi");
   const close = new RegExp(`</${name}>`, "gi");
   const found = [];
   for (let match = open.exec(text); match; match = open.exec(text)) {
-    const start = text.indexOf(">", match.index) + 1;
+    const tagEnd = text.indexOf(">", match.index);
+    if (tagEnd < 0) break;
+    if (text[tagEnd - 1] === "/") {
+      open.lastIndex = tagEnd + 1;
+      continue;
+    }
+    const start = tagEnd + 1;
     close.lastIndex = start;
-    const end = start ? close.exec(text) : null;
+    const end = close.exec(text);
     if (!end) break;
     found.push(text.slice(start, end.index));
     open.lastIndex = close.lastIndex;
@@ -55,8 +61,8 @@ function blocks(text, name) {
 const tag = (block, name) => blocks(block, name)[0] ?? "";
 
 function attribute(element, name) {
-  const match = element.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"));
-  return match ? entities(match[2] ?? match[3] ?? "") : "";
+  const match = element.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`, "i"));
+  return match ? entities(match[2] ?? match[3] ?? match[4] ?? "") : "";
 }
 
 function absolute(link, base) {
@@ -75,7 +81,7 @@ function time(value, fallback) {
 
 function atomLink(entry) {
   const links = upTo(entry, ">").match(/<link\b[^>]*>/gi) || [];
-  const preferred = links.find((link) => !/\srel\s*=/i.test(link) || /\srel\s*=\s*["']alternate["']/i.test(link));
+  const preferred = links.find((link) => !/\srel\s*=/i.test(link) || /\srel\s*=\s*["']?alternate(?=["'\s/>])/i.test(link));
   return attribute(preferred || links[0] || "", "href");
 }
 
@@ -120,10 +126,10 @@ function image(block, base) {
   return url.length <= 1000 ? url : "";
 }
 
-export const looksLikeFeed = (text) => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<(rss|feed|rdf:RDF)\b/i.test(text.slice(0, 2000));
+export const looksLikeFeed = (text) => /^\s*(?:<\?[\s\S]*?\?>\s*|<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<(rss|feed|rdf:RDF)\b/i.test(text.slice(0, 4000));
 
 export function parseFeed(text, base, now = Date.now()) {
-  const atom = /<feed\b/i.test(text.slice(0, 2000)) && !/<rss\b/i.test(text.slice(0, 2000));
+  const atom = /<feed\b/i.test(text.slice(0, 4000)) && !/<rss\b/i.test(text.slice(0, 4000));
   const first = text.search(atom ? /<entry\b/i : /<item\b/i);
   const head = text.slice(0, first > 0 ? first : 5000);
   const title = clean(tag(head, "title"));
@@ -200,10 +206,10 @@ function pickIcon(html, base) {
   const fitting = found.filter((entry) => entry.size >= ICON_MIN).sort((a, b) => a.size - b.size);
   const largest = found.filter((entry) => entry.size).sort((a, b) => b.size - a.size);
   const url = (fitting[0] || largest[0] || found[0] || { href: new URL("/favicon.ico", base).href }).href.replace(/^http:/, "https:");
-  return url.length <= 1000 ? url : new URL("/favicon.ico", base).href;
+  return url.length <= 1000 ? url : new URL("/favicon.ico", base).href.replace(/^http:/, "https:");
 }
 
-const PAGE_IMAGE = /\s(property|name)\s*=\s*["'](og:image(:secure_url)?|twitter:image(:src)?)["']/i;
+const PAGE_IMAGE = /\s(property|name)\s*=\s*["']?(og:image(:secure_url)?|twitter:image(:src)?)(?=["'\s/>])/i;
 
 export async function pageImage(url) {
   try {
@@ -224,7 +230,7 @@ export async function siteIcon(site) {
     const page = await download(home);
     if (page.status === 200 && !looksLikeFeed(page.text)) return pickIcon(page.text, page.url);
   } catch {}
-  return new URL("/favicon.ico", home).href;
+  return new URL("/favicon.ico", home).href.replace(/^http:/, "https:");
 }
 
 export function normalizeSite(input) {

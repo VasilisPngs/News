@@ -1,0 +1,14 @@
+DROP INDEX IF EXISTS articles_owner;
+CREATE INDEX articles_owner ON articles (owner, published_at DESC, id DESC);
+DROP INDEX IF EXISTS candidates_open;
+CREATE INDEX candidates_open ON candidates (tried, topic);
+CREATE INDEX feeds_fetched ON feeds (fetched_at);
+CREATE INDEX sources_iconless ON sources (id) WHERE icon IS NULL;
+CREATE INDEX sources_hidden_pos ON sources (hidden, position, created_at);
+CREATE INDEX sources_topic ON sources (topic) WHERE hidden = 1;
+CREATE INDEX topics_created ON topics (created_at);
+CREATE INDEX topics_position ON topics (position, created_at);
+CREATE INDEX topics_unembedded ON topics (id) WHERE vector IS NULL;
+CREATE INDEX articles_saved ON articles (saved_at DESC) WHERE saved_at IS NOT NULL;
+CREATE INDEX articles_opened ON articles (story) WHERE opened_at IS NOT NULL;
+UPDATE articles SET image = '' WHERE image IS NULL AND saved_at IS NOT NULL;

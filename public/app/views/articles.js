@@ -4,6 +4,7 @@ import { markOpened, articleAction } from "../store.js";
 
 const PICTURE_LIMIT = 300;
 const pictures = new Map();
+const broken = new Set();
 
 function keep(key, node) {
   pictures.delete(key);
@@ -12,6 +13,7 @@ function keep(key, node) {
 }
 
 function picture(key, src, props, onFail) {
+  if (broken.has(src)) return null;
   const kept = pictures.get(key);
   if (kept && kept.getAttribute("src") === src) {
     keep(key, kept);
@@ -26,6 +28,8 @@ function picture(key, src, props, onFail) {
     onload: () => keep(key, node),
     onerror: () => {
       pictures.delete(key);
+      if (broken.size >= PICTURE_LIMIT) broken.delete(broken.values().next().value);
+      broken.add(src);
       node.remove();
       if (onFail) onFail();
     }
@@ -59,13 +63,14 @@ async function act(article, action) {
 }
 
 function thumbnail(article, row) {
-  if (!article.image) return null;
+  if (!article.image || broken.has(article.image)) return null;
   row.classList.add("with-image");
   return picture(`image:${article.id}`, article.image, { class: "article-image", loading: "lazy" }, () => row.classList.remove("with-image"));
 }
 
 function articleRow(article, mode) {
   const content = el("div", { class: article.opened ? "list-item article read" : "list-item article", "data-id": article.id });
+  let saving = false;
   content.append(
     el("a", { class: "article-link grow", href: article.url, target: "_blank", rel: "noopener noreferrer", onclick: () => markOpened(article) }, [
       source(article),
@@ -75,7 +80,21 @@ function articleRow(article, mode) {
     ]),
     el("div", { class: "article-actions" }, [
       mode === "foryou" ? iconButton("thumbDown", t("lessLikeThis"), (event) => event.currentTarget.closest(".swipe").dismiss()) : null,
-      iconButton(article.saved ? "bookmarkFilled" : "bookmark", t("save"), () => act(article, article.saved ? "unsave" : "save"), { class: article.saved ? "icon-btn selected" : "icon-btn", ariaPressed: String(Boolean(article.saved)) })
+      iconButton(
+        article.saved ? "bookmarkFilled" : "bookmark",
+        t("save"),
+        async (event) => {
+          if (mode === "saved") return event.currentTarget.closest(".swipe").dismiss();
+          if (saving) return;
+          saving = true;
+          try {
+            await act(article, article.saved ? "unsave" : "save");
+          } finally {
+            saving = false;
+          }
+        },
+        { class: article.saved ? "icon-btn selected" : "icon-btn", ariaPressed: String(Boolean(article.saved)) }
+      )
     ])
   );
   if (mode === "foryou") return swipeAction(content, "thumbDown", () => act(article, "less"));

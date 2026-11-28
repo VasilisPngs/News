@@ -58,6 +58,9 @@ test("rejects expired, early, foreign, unsigned or tampered tokens", async () =>
     "alg none": `${encode({ alg: "none", kid: "one" })}.${body}.`,
     "HS256 header": `${encode({ alg: "HS256", kid: "one" })}.${body}.${good.split(".")[2]}`,
     tampered: `${head}.${encode({ iss: "https://team.example", aud: ["aud-1"], exp: now + 600, sub: "admin" })}.${good.split(".")[2]}`,
+    "null header": `${encode("null")}.${body}.${good.split(".")[2]}`,
+    "null claims": `${head}.${encode("null")}.${good.split(".")[2]}`,
+    "invalid base64url signature": `${head}.${body}.@@@`,
     "two parts": `${head}.${body}`,
     garbage: "not-a-token"
   };
@@ -76,11 +79,14 @@ test("fails closed without Access settings and reports an outage of the key endp
   certsDown = false;
 });
 
-test("picks up rotated keys and refuses a kid that is not published", async () => {
+test("picks up rotated keys and refuses a kid that is not published without refetching on repeats", async () => {
   published.add("two");
   const certs = setup();
   assert.equal((await state(await sign({ kid: "two" }))).status, 200);
   assert.equal(certs.length, 1);
   published.delete("two");
   assert.equal((await state(await sign({ kid: "three", key: "two" }))).status, 403);
+  const afterFirstMiss = certs.length;
+  assert.equal((await state(await sign({ kid: "three", key: "two" }))).status, 403);
+  assert.equal(certs.length, afterFirstMiss);
 });

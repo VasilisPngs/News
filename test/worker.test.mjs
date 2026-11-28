@@ -716,9 +716,68 @@ test("the page applies the stored theme before the stylesheet loads, under the k
   assert.ok(head.includes(`document.querySelector('meta[name="color-scheme"]').content = theme`));
 });
 
+test("the service worker shell lists every app file exactly once", () => {
+  const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  const shell = [...sw.matchAll(/^\s+"(\/[^"]+)",?$/gm)].map((match) => match[1]);
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const modules = [...html.matchAll(/(?:href|src)="(\/app\/[^"]+\.js)"/g)].map((match) => match[1]);
+  assert.equal(new Set(shell).size, shell.length);
+  for (const module of modules) assert.ok(shell.includes(module), module);
+  for (const path of shell) assert.doesNotThrow(() => readFileSync(new URL(`../public${path === "/" ? "/index.html" : path}`, import.meta.url)), path);
+});
+
 test("the Content-Security-Policy allows the page's own inline scripts and no others", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const policy = readFileSync(new URL("../public/_headers", import.meta.url), "utf8").match(/Content-Security-Policy: (.+)/)[1];
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => `'sha256-${createHash("sha256").update(match[1]).digest("base64")}'`);
-  assert.equal(policy, `script-src 'self' ${hashes.join(" ")}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'`);
+  assert.equal(policy, `script-src 'self' ${hashes.join(" ")}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; trusted-types sw; require-trusted-types-for 'script'`);
+});
+
+test("transient AI failures keep topic pooling open for the next run, backfill embeds unembedded topics, and concurrent candidate runs never fail", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const now = Date.now();
+  const down = environment({ AI: { run: async () => Promise.reject(new Error("capacity")) } });
+  sites(now);
+  await api(worker, down, "/api/topics", { action: "add", name: "Μπαρτσελόνα" });
+  assert.equal(rows(down, "SELECT vector, pooled_at FROM topics")[0].vector, null);
+  assert.equal(rows(down, "SELECT vector, pooled_at FROM topics")[0].pooled_at, null);
+
+  down.AI = ai({ sites: SITES });
+  await backfill(down, now);
+  assert.ok(rows(down, "SELECT vector FROM topics")[0].vector);
+  assert.equal(await suggestNext(down, now), 2);
+  const [first, second] = await Promise.all([tryCandidates(down, now), tryCandidates(down, now)]);
+  assert.equal(first.length + second.length, 2);
+  assert.equal(rows(down, "SELECT COUNT(*) AS n FROM sources WHERE hidden = 1")[0].n, 2);
+});
+
+test("notify skips already-opened stories, zero-affinity stories, and transient push outages without burning the daily slot", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["Date"], now: athens("12:00") });
+  const env = pooled();
+  const now = Date.now();
+  await setup(env, now);
+  const target = await device();
+  await api(worker, env, "/api/push", { action: "subscribe", subscription: target.subscription });
+  const story = storyOf(env, "Λεβαντόφσκι");
+
+  env.DB.sqlite.prepare("UPDATE articles SET affinity = 0").run();
+  assert.equal(await notify(env, now, new Set([story])), null);
+
+  env.DB.sqlite.prepare("DELETE FROM meta WHERE key = 'threshold'").run();
+  highlight(env, story);
+  network([[target.subscription.endpoint, () => new Response("unavailable", { status: 503 })]]);
+  assert.equal(await notify(env, now, new Set([story])), null);
+  assert.equal(rows(env, "SELECT COUNT(*) AS n FROM articles WHERE notified_at IS NOT NULL")[0].n, 0);
+
+  env.DB.sqlite.prepare("UPDATE articles SET opened_at = ? WHERE story = ?").run(now, story);
+  network([[target.subscription.endpoint, () => new Response(null, { status: 201 })]]);
+  assert.equal(await notify(env, now, new Set([story])), null);
+});
+
+test("prototype property pathnames return 404 instead of 500", async () => {
+  const env = environment();
+  for (const path of ["/constructor", "/toString", "/__proto__"]) {
+    assert.equal((await api(worker, env, path, {})).status, 404, path);
+  }
 });

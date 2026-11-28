@@ -1,6 +1,6 @@
-import { el, startTooltips, startArrowKeys, keepFocus } from "./dom.js";
+import { el, startTooltips, startArrowKeys, keepFocus, closeDialogs } from "./dom.js";
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
-import { storeEvents, status, loadState, loadFeed, finishDwell, pullRefresh } from "./store.js";
+import { storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
 import { renderForYou } from "./views/foryou.js";
 import { renderSources } from "./views/sources.js";
@@ -37,6 +37,7 @@ let lastRouteKey = "";
 let lastTab = "";
 let deferredRender = false;
 let pressing = false;
+let activeTransition = null;
 const positions = new Map();
 let banner = null;
 
@@ -46,14 +47,15 @@ function isEditing() {
   return Boolean(active) && view.contains(active) && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName);
 }
 
-function render() {
+function render(force = false) {
   const route = currentRoute();
   const key = route.name;
-  if (isEditing() || pressing) {
+  if (!force && (isEditing() || pressing)) {
     deferredRender = true;
     if (key !== lastRouteKey && isEditing()) document.activeElement.blur();
     if (key === lastRouteKey) return;
   }
+  if (key !== lastRouteKey && isEditing()) document.activeElement.blur();
   deferredRender = false;
   const { restore, animate } = navigation();
   for (const tab of tabs) {
@@ -69,7 +71,15 @@ function render() {
   const to = DEPTH[route.name] || 0;
   const lateral = from !== to ? (to > from ? "push" : "pop") : null;
   const direction = animate && changed && lastTab ? (route.tab === lastTab ? lateral : "tab") : null;
-  if (changed) positions.set(lastRouteKey, scrollY);
+  if (changed) {
+    closeDialogs();
+    positions.set(lastRouteKey, scrollY);
+  }
+  if (activeTransition) {
+    activeTransition.skipTransition();
+    activeTransition = null;
+    delete document.documentElement.dataset.nav;
+  }
   const draw = () => {
     view.replaceChildren();
     barLead.replaceChildren();
@@ -89,10 +99,17 @@ function render() {
     }
     watchBars();
   };
-  if (direction && !document.documentElement.dataset.nav && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (direction && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     document.documentElement.dataset.nav = direction;
     const transition = document.startViewTransition(update);
-    transition.finished.finally(() => delete document.documentElement.dataset.nav);
+    activeTransition = transition;
+    transition.ready.catch(() => {});
+    transition.finished.catch(() => {}).finally(() => {
+      if (activeTransition === transition) {
+        activeTransition = null;
+        delete document.documentElement.dataset.nav;
+      }
+    });
   } else {
     update();
   }
@@ -115,24 +132,39 @@ function paintBanner() {
 
 const UPDATE_CHECK_MS = 60000;
 
+function swScriptUrl() {
+  if (!window.trustedTypes) return "/sw.js";
+  return trustedTypes
+    .createPolicy("sw", {
+      createScriptURL: (url) => {
+        if (url !== "/sw.js") throw new TypeError(url);
+        return url;
+      }
+    })
+    .createScriptURL("/sw.js");
+}
+
 function watchServiceWorker() {
   const replacing = Boolean(navigator.serviceWorker.controller);
   let updated = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (replacing) updated = true;
   });
-  navigator.serviceWorker.register("/sw.js").then((registration) => {
-    let checkedAt = Date.now();
-    addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
-        if (updated && !isEditing() && !document.querySelector("dialog[open]")) location.reload();
-        return;
-      }
-      if (Date.now() - checkedAt < UPDATE_CHECK_MS) return;
-      checkedAt = Date.now();
-      registration.update().catch(() => {});
-    });
-  });
+  navigator.serviceWorker
+    .register(swScriptUrl())
+    .then((registration) => {
+      let checkedAt = Date.now();
+      addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          if (updated && !isEditing() && !document.querySelector("dialog[open]")) location.reload();
+          return;
+        }
+        if (Date.now() - checkedAt < UPDATE_CHECK_MS) return;
+        checkedAt = Date.now();
+        registration.update().catch(() => {});
+      });
+    })
+    .catch(() => {});
 }
 
 let refreshedAt = 0;
@@ -164,14 +196,19 @@ const RETURN_GRACE_MS = 1000;
 
 document.addEventListener(
   "pointerdown",
-  () => {
-    pressing = true;
+  (event) => {
+    if (event.button === 0) pressing = true;
     finishDwell(RETURN_GRACE_MS);
   },
   true
 );
 document.addEventListener("pointerup", release, true);
 document.addEventListener("pointercancel", release, true);
+document.addEventListener("contextmenu", release, true);
+addEventListener("blur", () => {
+  startDwell();
+  release();
+});
 view.addEventListener("focusout", renderDeferred);
 view.addEventListener("swipeend", renderDeferred);
 
@@ -199,12 +236,13 @@ function boot() {
     paintBanner();
     render();
   });
-  startRouter(render);
+  startRouter(() => render(true));
   refreshedAt = Date.now();
   loadState().catch(() => {});
-  loadPush().then(render);
+  loadPush().then(() => render());
   addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") finishDwell();
+    if (document.visibilityState === "hidden") startDwell();
+    else finishDwell();
     refreshVisible();
   });
   finishDwell();
