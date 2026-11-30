@@ -138,12 +138,10 @@ export function parseFeed(text, base, now = Date.now()) {
   const newest = new Set(entries.toSorted((a, b) => b.published - a.published).slice(0, MAX_ITEMS));
   const items = [];
   for (const { block, published } of entries.filter((entry) => newest.has(entry))) {
-    const sourceName = clean(tag(block, "source"));
-    let heading = clean(tag(block, "title"));
-    if (sourceName && heading.endsWith(` - ${sourceName}`)) heading = heading.slice(0, -sourceName.length - 3).trim();
+    const heading = clean(tag(block, "title"));
     const link = absolute(atom ? atomLink(block) : clean(tag(block, "link")) || clean(tag(block, "guid")), base);
     if (!heading || !link) continue;
-    items.push({ title: heading.slice(0, 300), url: link, source: sourceName.slice(0, 80), image: image(block, base), published });
+    items.push({ title: heading.slice(0, 300), url: link, image: image(block, base), published });
   }
   const ahead = Math.max(0, ...items.map((item) => item.published - now));
   const shift = ahead > 60000 && ahead <= SKEW_LIMIT_MS ? Math.ceil(ahead / HOUR_MS) * HOUR_MS : 0;

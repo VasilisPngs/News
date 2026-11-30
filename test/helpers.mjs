@@ -123,7 +123,7 @@ export const rss = (items, title = "Feed") =>
   `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${title}</title><link>https://site.example/</link>${items
     .map(
       (item) =>
-        `<item><title>${item.title}</title><link>${item.link}</link><pubDate>${new Date(item.at).toUTCString()}</pubDate>${item.source ? `<source url="https://${item.source}.example">${item.source}</source>` : ""}</item>`
+        `<item><title>${item.title}</title><link>${item.link}</link><pubDate>${new Date(item.at).toUTCString()}</pubDate></item>`
     )
     .join("")}</channel></rss>`;
 

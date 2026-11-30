@@ -5,9 +5,9 @@ import { network, rss } from "./helpers.mjs";
 
 const NOW = Date.parse("2026-10-14T10:00:00Z");
 
-test("RSS items keep plain text and lose the Google News source suffix", () => {
+test("RSS items keep plain text, absolute links and sane dates", () => {
   const xml = `<?xml version="1.0"?><rss><channel><title><![CDATA[Site &amp; More]]></title><link>https://site.example/</link>
-    <item><title><![CDATA[Μπαρτσελόνα: <b>νίκη</b> με 4-1 - Novasports]]></title><link>https://news.google.com/rss/articles/abc?oc=5</link><pubDate>Tue, 13 Oct 2026 21:36:48 GMT</pubDate><source url="https://www.novasports.gr">Novasports</source></item>
+    <item><title><![CDATA[Μπαρτσελόνα: <b>νίκη</b> με 4-1]]></title><link>https://site.example/nika</link><pubDate>Tue, 13 Oct 2026 21:36:48 GMT</pubDate></item>
     <item><title>Tom &#38; Jerry &quot;live&quot;</title><link>/relative/path</link><pubDate>garbage</pubDate></item>
     <item><title> </title><link>https://x.example/empty</link></item>
     <item><title>From the future</title><link>https://x.example/future</link><pubDate>Fri, 01 Jan 2100 00:00:00 GMT</pubDate></item>
@@ -19,7 +19,6 @@ test("RSS items keep plain text and lose the Google News source suffix", () => {
     feed.items.map((item) => item.title),
     ["Μπαρτσελόνα: νίκη με 4-1", 'Tom & Jerry "live"', "From the future"]
   );
-  assert.equal(feed.items[0].source, "Novasports");
   assert.equal(feed.items[0].published, Date.parse("Tue, 13 Oct 2026 21:36:48 GMT"));
   assert.equal(feed.items[1].url, "https://site.example/relative/path");
   assert.equal(feed.items[1].published, NOW);

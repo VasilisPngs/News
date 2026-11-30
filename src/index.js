@@ -604,7 +604,7 @@ async function ingest(env, now, additions) {
       extra.story,
       entry.item.title,
       entry.item.url,
-      entry.item.source || new URL(entry.item.url).hostname.replace(/^www\./, ""),
+      new URL(entry.item.url).hostname.replace(/^www\./, ""),
       entry.item.published,
       now,
       extra.words,
@@ -745,7 +745,7 @@ export async function refresh(env, now, { owner = null, hidden = null } = {}) {
         env.DB.prepare("UPDATE articles SET owner = ?2, source = ?3 WHERE id = ?1").bind(
           entry.id,
           entry.feed.owner,
-          entry.item.source || new URL(entry.item.url).hostname.replace(/^www\./, "")
+          new URL(entry.item.url).hostname.replace(/^www\./, "")
         )
       );
     }
