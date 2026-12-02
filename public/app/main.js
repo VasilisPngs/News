@@ -1,4 +1,4 @@
-import { el, startTooltips, startArrowKeys, keepFocus, closeDialogs } from "./dom.js";
+import { startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar } from "./dom.js";
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
 import { storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
@@ -39,7 +39,6 @@ let deferredRender = false;
 let pressing = false;
 let activeTransition = null;
 const positions = new Map();
-let banner = null;
 
 function isEditing() {
   const active = document.activeElement;
@@ -110,19 +109,9 @@ function render(force = false) {
   }
 }
 
-function paintBanner() {
-  const { auth } = status();
-  if (auth && !banner) {
-    banner = el("div", { class: "banner", role: "alert" }, [
-      el("span", { text: t("sessionExpired") }),
-      el("button", { class: "btn text", type: "button", text: t("statusSignIn"), onclick: () => (location.href = "/api/signin") })
-    ]);
-    view.before(banner);
-  }
-  if (!auth && banner) {
-    banner.remove();
-    banner = null;
-  }
+function paintAuth() {
+  if (status().auth) persistentSnackbar(t("sessionExpired"), t("statusSignIn"), () => (location.href = "/api/signin"));
+  else persistentSnackbar(null);
 }
 
 const UPDATE_CHECK_MS = 60000;
@@ -228,7 +217,7 @@ function boot() {
   startArrowKeys();
   applyTheme();
   storeEvents.addEventListener("changed", () => {
-    paintBanner();
+    paintAuth();
     render();
   });
   startRouter(() => render(true));

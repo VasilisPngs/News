@@ -78,7 +78,7 @@ export function renderForYou(container) {
   barActions.append(iconButton("add", t("newTopic"), newTopic));
   if (appState().topics.length === 0) {
     container.append(
-      page(emptyState("sparkles", t("noTopics"), t("noTopicsHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: newTopic }))),
+      emptyState("sparkles", t("noTopics"), t("noTopicsHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: newTopic })),
       el("section", { class: "group" }, [el("h2", { text: t("categories") }), categoryChips()])
     );
     return;

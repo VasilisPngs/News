@@ -497,18 +497,60 @@ export function chipStrip(chips) {
   return strip;
 }
 
-export function snackbar(message) {
+let persistentBar = null;
+let snackbarTimer = 0;
+let snackbarRun = 0;
+
+function showBar(node) {
   const host = document.getElementById("snackbar-host");
-  const node = el("div", { class: "snackbar", text: message });
   if (host.matches(":popover-open")) host.hidePopover();
   host.replaceChildren(node);
   host.showPopover();
+}
+
+function buildBar(message, action, onAction) {
+  if (!action) return el("div", { class: "snackbar", text: message });
+  return el("div", { class: "snackbar", role: "alert" }, [el("span", { text: message }), el("button", { class: "btn text", type: "button", text: action, onclick: onAction })]);
+}
+
+function restorePersistent() {
+  const host = document.getElementById("snackbar-host");
+  if (persistentBar) return showBar(buildBar(persistentBar.message, persistentBar.action, persistentBar.onAction));
+  if (!host.children.length && host.matches(":popover-open")) host.hidePopover();
+}
+
+export function persistentSnackbar(message, action, onAction) {
+  const host = document.getElementById("snackbar-host");
+  if (!message) {
+    if (!persistentBar) return;
+    persistentBar = null;
+    if (!snackbarTimer) {
+      host.replaceChildren();
+      if (host.matches(":popover-open")) host.hidePopover();
+    }
+    return;
+  }
+  const changed = !persistentBar || persistentBar.message !== message || persistentBar.action !== action;
+  persistentBar = { message, action, onAction };
+  if (!changed) return;
+  if (!snackbarTimer) showBar(buildBar(message, action, onAction));
+  announce(message);
+}
+
+export function snackbar(message) {
+  clearTimeout(snackbarTimer);
+  const run = ++snackbarRun;
+  const node = buildBar(message);
+  showBar(node);
   announce(message);
   const drop = () => {
+    if (run !== snackbarRun) return;
     node.remove();
-    if (!host.children.length && host.matches(":popover-open")) host.hidePopover();
+    snackbarTimer = 0;
+    restorePersistent();
   };
-  setTimeout(() => {
+  snackbarTimer = setTimeout(() => {
+    if (run !== snackbarRun) return;
     node.classList.add("leaving");
     node.addEventListener("transitionend", drop, { once: true });
     setTimeout(drop, 600);
