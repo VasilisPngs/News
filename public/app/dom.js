@@ -134,11 +134,7 @@ function showTip(target) {
   if (!target.isConnected) return;
   tip = el("div", { class: "tooltip", popover: "manual", ariaHidden: "true", text: target.ariaLabel });
   document.body.append(tip);
-  tip.showPopover();
-  const box = target.getBoundingClientRect();
-  const above = box.top - tip.offsetHeight - 4;
-  tip.style.left = `${Math.min(Math.max(8, box.left + box.width / 2 - tip.offsetWidth / 2), innerWidth - tip.offsetWidth - 8)}px`;
-  tip.style.top = `${above >= 8 ? above : box.bottom + 4}px`;
+  tip.showPopover({ source: target });
 }
 
 export function startTooltips() {
@@ -548,6 +544,7 @@ const rootMotion = (name) => {
 export function closeDialogs() {
   const host = document.getElementById("dialog-host");
   const app = document.getElementById("app");
+  releaseMenuAnchor();
   for (const trigger of document.querySelectorAll('[aria-expanded="true"]')) trigger.ariaExpanded = "false";
   for (const dialog of host.querySelectorAll("dialog")) {
     if (dialog.open) dialog.close();
@@ -738,9 +735,16 @@ function menuItem(item, close) {
   return el("button", { class: "menu-item", type: "button", role: "menuitem", disabled: item.disabled, onclick: () => close(item.onSelect) }, [item.icon ? icon(item.icon) : null, el("span", { class: "menu-label", text: item.label })]);
 }
 
+let menuAnchor = null;
+
+function releaseMenuAnchor(anchor = menuAnchor) {
+  if (!anchor || menuAnchor !== anchor) return;
+  anchor.style.removeProperty("anchor-name");
+  menuAnchor = null;
+}
+
 function popMenu(anchor, sections) {
   const host = document.getElementById("dialog-host");
-  const box = anchor.getBoundingClientRect();
   const keyboard = anchor.matches(":focus-visible");
   const dialog = el("dialog", { class: "menu-backdrop", tabIndex: -1, ariaLabel: anchor.ariaLabel || anchor.textContent });
   let closed = false;
@@ -753,6 +757,7 @@ function popMenu(anchor, sections) {
     const finish = () => {
       if (done) return;
       done = true;
+      releaseMenuAnchor(anchor);
       if (dialog.open) dialog.close();
       dialog.remove();
       if (!document.querySelector("dialog[open]")) dispatchEvent(new Event("dialogclosed"));
@@ -768,10 +773,6 @@ function popMenu(anchor, sections) {
     }
   };
   const menu = el("div", { class: "menu", role: "menu" }, sections.map((items) => el("div", { class: "menu-section", role: "none" }, items.map((item) => menuItem(item, close)))));
-  const width = document.documentElement.clientWidth;
-  const left = box.left + box.width / 2 < width / 2;
-  if (left) menu.style.left = `${box.left}px`;
-  else menu.style.right = `${width - box.right}px`;
   dialog.append(menu);
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
@@ -792,15 +793,11 @@ function popMenu(anchor, sections) {
     event.preventDefault();
     items[index < 0 ? 0 : (next + items.length) % items.length].focus();
   });
+  releaseMenuAnchor();
+  menuAnchor = anchor;
+  anchor.style.anchorName = "--menu-anchor";
   host.append(dialog);
   anchor.ariaExpanded = "true";
   dialog.showModal();
   ((keyboard && menu.querySelector(".menu-item:not(:disabled)")) || dialog).focus();
-  const below = innerHeight - rootLength("--navbar") - 8 - box.bottom;
-  const above = box.top - rootLength("--topbar") - 8;
-  const flip = menu.offsetHeight > below && above > below;
-  if (flip) menu.style.bottom = `${innerHeight - box.top + 4}px`;
-  else menu.style.top = `${box.bottom + 4}px`;
-  const span = Math.min(box.width, menu.offsetWidth) / 2;
-  menu.style.transformOrigin = `${left ? span : menu.offsetWidth - span}px ${flip ? "100%" : "0"}`;
 }

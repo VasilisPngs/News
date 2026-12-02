@@ -34,6 +34,8 @@
   --md-secondary: light-dark(#5d5f65, #9d9da4);
   --md-secondary-container: light-dark(#e2e2e9, #3a3b41);
   --md-on-secondary-container: light-dark(#505157, #bebfc5);
+  --md-tertiary-container: light-dark(#d8d3f4, #d8d3f4);
+  --md-on-tertiary-container: light-dark(#4a4863, #4a4863);
   --md-error-container: light-dark(#fe8983, #7f2927);
   --md-on-error-container: light-dark(#752121, #ff9993);
   --md-surface: light-dark(#fcf8f9, #0e0e0f);
@@ -73,6 +75,8 @@
     --md-secondary: light-dark(#414348, #b8b8bf);
     --md-secondary-container: light-dark(#73747a, #73747a);
     --md-on-secondary-container: light-dark(#ffffff, #ffffff);
+    --md-tertiary-container: light-dark(#75718e, #d8d3f4);
+    --md-on-tertiary-container: light-dark(#ffffff, #413e58);
     --md-error-container: light-dark(#bb5551, #bb5551);
     --md-on-error-container: light-dark(#ffffff, #ffffff);
     --md-on-surface: light-dark(#232426, #ffffff);
@@ -288,10 +292,11 @@ input:focus-visible {
   height: 48px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 24px;
   background: none;
   color: var(--md-on-surface-variant);
   cursor: pointer;
+  transition: border-radius var(--md-fast-spatial);
 }
 
 .icon-btn::after,
@@ -300,7 +305,12 @@ input:focus-visible {
 }
 
 .icon-btn.selected {
+  border-radius: 12px;
   color: var(--md-primary);
+}
+
+.icon-btn:not(:disabled):active {
+  border-radius: 8px;
 }
 
 .navbar {
@@ -514,6 +524,10 @@ label.list-item {
 .list > label.list-item:active,
 .list > .manage:has(> .grow:active),
 .list > :is(.article, .swipe):has(.article-link:active),
+.list > .list-item.action:not(:disabled):focus-visible,
+.list > label.list-item:has(:focus-visible),
+.list > .manage:has(> .grow:focus-visible),
+.list > :is(.article, .swipe):has(.article-link:focus-visible),
 .list > .dragging {
   border-radius: 16px;
 }
@@ -531,13 +545,21 @@ label.list-item {
   padding-block: 12px;
 }
 
+.list-item:not(.article):has(.supporting ~ .supporting) {
+  min-height: 88px;
+  align-items: flex-start;
+}
+
+.list-item:not(.article):has(.supporting ~ .supporting) > .icon-btn {
+  margin-top: -12px;
+}
+
 .grow {
   flex: 1;
   min-width: 0;
 }
 
-.supporting,
-.trailing {
+.supporting {
   color: var(--md-on-surface-variant);
   font: 400 0.875rem/1.25rem var(--md-font);
   letter-spacing: 0.0156rem;
@@ -545,6 +567,9 @@ label.list-item {
 
 .trailing {
   flex: none;
+  color: var(--md-on-surface-variant);
+  font: 500 0.6875rem/1rem var(--md-font);
+  letter-spacing: 0.031rem;
 }
 
 .manage {
@@ -591,8 +616,8 @@ label.list-item {
 
 .list > .dragging {
   z-index: 1;
-  background: var(--md-secondary-container);
-  color: var(--md-on-secondary-container);
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
   box-shadow: var(--md-shadow-4);
   cursor: grabbing;
 }
@@ -753,14 +778,14 @@ label.list-item {
   height: 32px;
   padding: 0 16px;
   border: 1px solid var(--md-outline-variant);
-  border-radius: 8px;
+  border-radius: 12px;
   background: none;
   color: var(--md-on-surface-variant);
   font: 500 0.875rem/1.25rem var(--md-font);
   letter-spacing: 0.006rem;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--md-fast-effects), border-color var(--md-fast-effects), color var(--md-fast-effects);
+  transition: border-radius var(--md-fast-spatial), background-color var(--md-fast-effects), border-color var(--md-fast-effects), color var(--md-fast-effects);
 }
 
 .chip::before {
@@ -773,11 +798,12 @@ label.list-item {
   width: 18px;
   height: 18px;
   margin-inline-start: -8px;
-  color: var(--md-primary);
+  color: var(--md-on-surface-variant);
 }
 
 .chip.on {
   border-color: transparent;
+  border-radius: 16px;
   background: var(--md-secondary-container);
   color: var(--md-on-secondary-container);
 }
@@ -786,8 +812,17 @@ label.list-item {
   color: inherit;
 }
 
+.chip:not(.assist):not(:disabled):active {
+  border-radius: 8px;
+}
+
 .chip.assist {
+  border-radius: 8px;
   color: var(--md-on-surface);
+}
+
+.chip.assist .icon {
+  color: var(--md-primary);
 }
 
 .btn {
@@ -857,6 +892,21 @@ label.list-item {
   transition: transform var(--md-fast-spatial), background-color var(--md-fast-effects);
 }
 
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  background: var(--md-on-surface);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--md-fast-spatial), background-color var(--md-fast-effects), opacity 15ms linear;
+}
+
 .switch:checked {
   border-color: var(--md-primary);
   background: var(--md-primary);
@@ -865,6 +915,43 @@ label.list-item {
 .switch:checked::before {
   background: var(--md-on-primary);
   transform: translateX(20px) scale(0.8571);
+}
+
+.switch:checked::after {
+  background: var(--md-primary);
+  transform: translateX(20px);
+}
+
+@media (hover: hover) {
+  .switch:not(:disabled):hover::before,
+  label:hover > .switch:not(:disabled)::before {
+    background: var(--md-on-surface-variant);
+  }
+
+  .switch:not(:disabled):checked:hover::before,
+  label:hover > .switch:not(:disabled):checked::before {
+    background: var(--md-primary-container);
+  }
+
+  .switch:not(:disabled):hover::after,
+  label:hover > .switch:not(:disabled)::after {
+    opacity: 0.08;
+  }
+}
+
+.switch:not(:disabled):focus-visible::before,
+.switch:not(:disabled):active::before {
+  background: var(--md-on-surface-variant);
+}
+
+.switch:not(:disabled):checked:focus-visible::before,
+.switch:not(:disabled):checked:active::before {
+  background: var(--md-primary-container);
+}
+
+.switch:not(:disabled):focus-visible::after,
+.switch:not(:disabled):active::after {
+  opacity: 0.1;
 }
 
 .switch:active::before {
@@ -1091,6 +1178,10 @@ html.locked {
   .field input:hover:not(:focus) {
     border-color: var(--md-on-surface);
   }
+
+  .field input:hover:not(:focus) + span {
+    color: var(--md-on-surface);
+  }
 }
 
 .field input::placeholder {
@@ -1147,6 +1238,7 @@ html.locked {
 
 .radio {
   appearance: none;
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -1169,12 +1261,51 @@ html.locked {
   transition: transform var(--md-fast-spatial);
 }
 
+.radio::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  background: var(--md-on-surface);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 15ms linear;
+}
+
 .radio:checked {
   border-color: var(--md-primary);
 }
 
 .radio:checked::before {
   transform: none;
+}
+
+.radio:checked::after {
+  background: var(--md-primary);
+}
+
+@media (hover: hover) {
+  .choice:hover > .radio:not(:checked) {
+    border-color: var(--md-on-surface);
+  }
+
+  .choice:hover > .radio::after {
+    opacity: 0.08;
+  }
+}
+
+.radio:focus-visible:not(:checked),
+.choice:active > .radio:not(:checked) {
+  border-color: var(--md-on-surface);
+}
+
+.radio:focus-visible::after,
+.choice:active > .radio::after {
+  opacity: 0.1;
 }
 
 .radio:focus-visible {
@@ -1261,48 +1392,48 @@ html.locked {
   overflow-anchor: none;
 }
 
-:root:is([data-nav="push"], [data-nav="pop"]) .topbar {
+:root:active-view-transition-type(push, pop) .topbar {
   view-transition-name: topbar;
 }
 
-:root[data-nav] .navbar {
+:root:active-view-transition .navbar {
   view-transition-name: navbar;
 }
 
-:root[data-nav] .banner {
+:root:active-view-transition .banner {
   view-transition-name: banner;
 }
 
-:root[data-nav]::view-transition-old(root) {
+:root:active-view-transition-type(push, pop)::view-transition-old(root) {
   animation: shared-axis-out var(--spring-medium-low) both, fade-out 90ms linear 50ms both;
 }
 
-:root[data-nav]::view-transition-new(root) {
+:root:active-view-transition-type(push, pop)::view-transition-new(root) {
   animation: shared-axis-in var(--spring-medium-low) both, fade-in 90ms linear 50ms both;
 }
 
-:root[data-nav="pop"]::view-transition-old(root) {
+:root:active-view-transition-type(pop)::view-transition-old(root) {
   z-index: 1;
   animation-name: shared-axis-back-out, fade-out;
 }
 
-:root[data-nav="pop"]::view-transition-new(root) {
+:root:active-view-transition-type(pop)::view-transition-new(root) {
   animation-name: shared-axis-back-in, fade-in;
 }
 
-:root[data-nav="tab"]::view-transition-old(root) {
+:root:active-view-transition-type(tab)::view-transition-old(root) {
   animation: fade-out 90ms linear both, scale-out var(--spring-medium-low) both;
 }
 
-:root[data-nav="tab"]::view-transition-new(root) {
+:root:active-view-transition-type(tab)::view-transition-new(root) {
   animation: fade-in 210ms linear 90ms both, scale-in var(--spring-medium-low) both;
 }
 
-:root[data-nav="tab"]::view-transition-old(navbar) {
+:root:active-view-transition-type(tab)::view-transition-old(navbar) {
   display: none;
 }
 
-:root[data-nav="tab"]::view-transition-new(navbar) {
+:root:active-view-transition-type(tab)::view-transition-new(navbar) {
   animation: none;
 }
 
@@ -1370,13 +1501,34 @@ html.locked {
   outline: none;
 }
 
+@position-try --menu-below-start {
+  position-area: block-end span-inline-start;
+  margin: 4px 0 calc(var(--navbar) + 8px);
+}
+
+@position-try --menu-above-end {
+  position-area: block-start span-inline-end;
+  margin: calc(var(--topbar) + 8px) 0 4px;
+}
+
+@position-try --menu-above-start {
+  position-area: block-start span-inline-start;
+  margin: calc(var(--topbar) + 8px) 0 4px;
+}
+
 .menu {
-  position: absolute;
+  position: fixed;
+  inset: auto;
+  position-anchor: --menu-anchor;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: --menu-below-start, --menu-above-end, --menu-above-start;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 200px;
   max-width: min(280px, calc(100% - 32px));
+  margin: 4px 0 calc(var(--navbar) + 8px);
+  transform-origin: top left;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.3)) drop-shadow(0 2px 6px rgb(0 0 0 / 0.15));
   animation: menu-in var(--md-fast-spatial), fade-in var(--md-fast-effects);
   transition: opacity var(--md-fast-effects), transform var(--md-fast-spatial);
@@ -1400,6 +1552,7 @@ html.locked {
   border-radius: 8px;
   background: var(--md-surface-container-low);
   overflow: hidden;
+  transition: border-radius var(--md-fast-spatial);
 }
 
 .menu-section:first-child {
@@ -1410,6 +1563,12 @@ html.locked {
 .menu-section:last-child {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
+}
+
+@media (hover: hover) {
+  .menu:has(.menu-section:hover) .menu-section:not(:hover) {
+    border-radius: 8px;
+  }
 }
 
 .menu-item {
@@ -1462,10 +1621,12 @@ html.locked {
 .tooltip {
   position: fixed;
   inset: auto;
+  position-area: block-start;
+  position-try-fallbacks: flip-block;
   min-width: 40px;
   max-width: 200px;
   min-height: 24px;
-  margin: 0;
+  margin: 4px 8px;
   padding: 4px 8px;
   border: 0;
   border-radius: 4px;
@@ -1482,12 +1643,18 @@ html.locked {
   .dialog,
   .dialog::backdrop,
   .menu,
+  .menu-section,
   .snackbar,
   .tooltip,
   .nav-indicator,
+  .icon-btn,
+  .chip,
+  .btn,
   .switch,
   .switch::before,
+  .switch::after,
   .radio::before,
+  .radio::after,
   .list-item,
   .swipe > :last-child,
   .list.sorting > *,
