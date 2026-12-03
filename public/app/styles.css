@@ -1679,3 +1679,40 @@ html.locked {
     transition: none;
   }
 }
+
+@media (forced-colors: active) {
+  .list-item,
+  .dialog,
+  .menu,
+  .snackbar,
+  .tooltip {
+    border: 1px solid CanvasText;
+  }
+
+  .btn:not(.text) {
+    border: 1px solid ButtonText;
+  }
+
+  .nav-item.current .nav-indicator::before,
+  .chip.on {
+    border: 2px solid Highlight;
+  }
+
+  .switch {
+    border-color: ButtonText;
+  }
+
+  .switch::before {
+    border: 14px solid ButtonText;
+  }
+
+  .switch:checked,
+  .switch:checked::before,
+  .radio:checked {
+    border-color: Highlight;
+  }
+
+  .radio::before {
+    border: 5px solid Highlight;
+  }
+}

@@ -39,7 +39,7 @@ function picture(key, src, props, onFail) {
 
 function sourceIcon(article) {
   if (!article.icon) return null;
-  return picture(`icon:${article.id}`, article.icon, { class: "source-icon" });
+  return picture(`icon:${article.id}`, article.icon, { class: "source-icon", width: 16, height: 16 });
 }
 
 function source(article) {
@@ -65,7 +65,7 @@ async function act(article, action) {
 function thumbnail(article, row) {
   if (!article.image || broken.has(article.image)) return null;
   row.classList.add("with-image");
-  return picture(`image:${article.id}`, article.image, { class: "article-image", loading: "lazy" }, () => row.classList.remove("with-image"));
+  return picture(`image:${article.id}`, article.image, { class: "article-image", width: 96, height: 96, loading: "lazy" }, () => row.classList.remove("with-image"));
 }
 
 function articleRow(article, mode) {
