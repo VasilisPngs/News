@@ -56,10 +56,13 @@ const cleanName = (value) => String(value ?? "").replace(/\s+/g, " ").trim().sli
 
 const sameName = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 
-const athensDay = (time) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Athens" }).format(time);
+const ATHENS_DAY_FORMAT = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Athens" });
+const ATHENS_TIME_FORMAT = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Athens", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+const athensDay = (time) => ATHENS_DAY_FORMAT.format(time);
 
 function athensMinute(time) {
-  const [hour, minute] = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Athens", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(time).split(":").map(Number);
+  const [hour, minute] = ATHENS_TIME_FORMAT.format(time).split(":").map(Number);
   return hour * 60 + minute;
 }
 
@@ -76,7 +79,9 @@ async function hashId(text) {
   return digest.slice(0, 16).toHex();
 }
 
-const getMeta = (env, key) => env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(key).first("value");
+const metaQuery = (env, key) => env.DB.prepare("SELECT value FROM meta WHERE key = ?1").bind(key);
+
+const getMeta = (env, key) => metaQuery(env, key).first("value");
 
 const setMeta = (env, key, value) => env.DB.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, String(value));
 
@@ -104,11 +109,13 @@ async function vapidKey(env) {
 }
 
 async function state(env) {
-  const [topics, sources, key] = await Promise.all([
-    env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at").all(),
-    env.DB.prepare("SELECT id, title, site FROM sources WHERE hidden = 0 ORDER BY position, created_at").all(),
-    vapidKey(env)
+  const [topics, sources, vapid] = await env.DB.batch([
+    env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at"),
+    env.DB.prepare("SELECT id, title, site FROM sources WHERE hidden = 0 ORDER BY position, created_at"),
+    metaQuery(env, "vapid")
   ]);
+  const stored = vapid.results[0]?.value;
+  const key = stored ? JSON.parse(stored) : await vapidKey(env);
   return { topics: topics.results, sources: sources.results, pushKey: publicKey(key) };
 }
 
@@ -570,8 +577,8 @@ async function reportRoute(request) {
 }
 
 async function interests(env) {
-  const [topics, profile] = await Promise.all([env.DB.prepare("SELECT vector FROM topics").all(), getMeta(env, "profile")]);
-  return { topics: topics.results.map((topic) => decodeVector(topic.vector)).filter(Boolean), profile: decodeProfile(profile) };
+  const [topics, profile] = await env.DB.batch([env.DB.prepare("SELECT vector FROM topics"), metaQuery(env, "profile")]);
+  return { topics: topics.results.map((topic) => decodeVector(topic.vector)).filter(Boolean), profile: decodeProfile(profile.results[0]?.value) };
 }
 
 async function enrich(env, now, list) {
@@ -772,13 +779,15 @@ async function threshold(env, now) {
 export async function notify(env, now, touched) {
   const part = Math.floor((athensMinute(now) - NOTIFY_FROM_MINUTE) / NOTIFY_PART_MINUTES);
   if (touched.size === 0 || part < 0) return null;
-  const [subscriptions, needed] = await Promise.all([
-    env.DB.prepare("SELECT endpoint, p256dh, auth FROM subscriptions").all(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM sources LIMIT ?1)").bind(NOTIFY_COVERAGE).first("n")
-  ]);
-  if (subscriptions.results.length === 0 || needed < NOTIFY_MIN_COVERAGE) return null;
   const counter = `sent:${athensDay(now)}`;
-  const used = Number(await getMeta(env, counter)) || 0;
+  const [subscriptions, neededRow, usedRow] = await env.DB.batch([
+    env.DB.prepare("SELECT endpoint, p256dh, auth FROM subscriptions"),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM sources LIMIT ?1)").bind(NOTIFY_COVERAGE),
+    metaQuery(env, counter)
+  ]);
+  const needed = neededRow.results[0]?.n || 0;
+  if (subscriptions.results.length === 0 || needed < NOTIFY_MIN_COVERAGE) return null;
+  const used = Number(usedRow.results[0]?.value) || 0;
   if (part < used) return null;
   const stories = [...touched].slice(0, MAX_PARAMS);
   const covered = await env.DB.prepare(
