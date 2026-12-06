@@ -2,6 +2,8 @@ import { readJson, writeJson, writeLocal } from "./storage.js";
 import { report } from "./report.js";
 
 const STALE_MS = 60000;
+const REQUEST_TIMEOUT_MS = 15000;
+const SLOW_TIMEOUT_MS = 30000;
 const WARM_DELAYS = [2500, 7000, 15000];
 const POOL_DELAYS = [5000, 15000, 30000, 60000, 120000];
 
@@ -24,10 +26,16 @@ class ApiError extends Error {
   }
 }
 
-export async function post(path, body = {}) {
+export async function post(path, body = {}, timeout = REQUEST_TIMEOUT_MS) {
   let response;
   try {
-    response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "manual" });
+    response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeout)
+    });
   } catch {
     if (!offline) {
       offline = true;
@@ -176,7 +184,7 @@ export async function deleteTopic(id) {
 
 export async function addSource(url) {
   const before = new Set(state.sources.map((source) => source.id));
-  const next = await post("/api/sources", { action: "add", url });
+  const next = await post("/api/sources", { action: "add", url }, SLOW_TIMEOUT_MS);
   const added = (next.sources || []).find((source) => !before.has(source.id));
   if (added) writeLocal("news.source", null);
   setState(next);
@@ -228,7 +236,7 @@ function beacon(payload, path = "/api/article") {
 export const markSeen = (ids) => beacon({ ids }, "/api/seen");
 
 export async function pullRefresh(tab, source) {
-  await post("/api/refresh", { tab }).catch(() => {});
+  await post("/api/refresh", { tab }, SLOW_TIMEOUT_MS).catch(() => {});
   await Promise.all([loadFeed(tab, null, true).catch(() => {}), tab === "sources" && source ? loadFeed(tab, source, true).catch(() => {}) : null]);
 }
 

@@ -65,10 +65,26 @@ function attribute(element, name) {
   return match ? entities(match[2] ?? match[3] ?? match[4] ?? "") : "";
 }
 
+const TRACKING_PARAM = /^(?:utm_[a-z0-9_]+|mc_[a-z]+|pk_[a-z]+|mtm_[a-z]+|fbclid|gclid|gclsrc|gbraid|wbraid|dclid|msclkid|twclid|yclid|igshid|igsh|srsltid|_hsenc|_hsmi|mkt_tok|guccounter|guce_referrer(?:_sig)?|ref_src|ref_url|cmpid|ncid|ocid|icid|fb_action_ids|fb_action_types|fb_source|fb_ref)$/i;
+
 function absolute(link, base) {
   try {
     const url = new URL(link, base);
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function canonical(link, base) {
+  try {
+    const url = new URL(link, base);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (TRACKING_PARAM.test(key)) url.searchParams.delete(key);
+    }
+    return url.href;
   } catch {
     return "";
   }
@@ -139,7 +155,7 @@ export function parseFeed(text, base, now = Date.now()) {
   const items = [];
   for (const { block, published } of entries.filter((entry) => newest.has(entry))) {
     const heading = clean(tag(block, "title"));
-    const link = absolute(atom ? atomLink(block) : clean(tag(block, "link")) || clean(tag(block, "guid")), base);
+    const link = canonical(atom ? atomLink(block) : clean(tag(block, "link")) || clean(tag(block, "guid")), base);
     if (!heading || !link) continue;
     items.push({ title: heading.slice(0, 300), url: link, image: image(block, base), published });
   }

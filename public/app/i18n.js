@@ -38,6 +38,7 @@ const STRINGS = {
   sourceLabel: "Διεύθυνση site",
   sourceSearching: "Αναζήτηση άρθρων στο site…",
   sourceAdded: "Η πηγή προστέθηκε",
+  sourceUnavailable: "Δεν ανανεώνεται",
   noFeed: "Δεν βρέθηκε ροή άρθρων σε αυτό το site",
   noSources: "Καμία πηγή ακόμα",
   noSourcesHint: "Προσθέστε τα sites που διαβάζετε και εδώ θα εμφανίζονται τα άρθρα τους",

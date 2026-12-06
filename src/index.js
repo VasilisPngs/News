@@ -15,7 +15,8 @@ const POOL_RETRY_MS = 6 * 3600000;
 const EMBED_BATCH = 32;
 const FEEDS_PER_RUN = 6;
 const FEED_INTERVAL_MS = 20 * 60000;
-const MAX_BACKOFF = 4;
+const MAX_BACKOFF = 7;
+const DEAD_FAILURES = 10;
 const WINDOW_MS = 48 * 3600000;
 const STORY_SCAN = 600;
 const RETENTION_MS = 14 * 86400000;
@@ -47,6 +48,7 @@ const BOUNCE_SECONDS = 10;
 const READ_SECONDS = 60;
 const THUMBNAIL = 288;
 const PICTURE = /^\/api\/image\/([0-9a-f]{32})$/;
+const ARTICLE_OPEN = /^\/api\/open\/([0-9a-f]{32})$/;
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
@@ -111,7 +113,7 @@ async function vapidKey(env) {
 async function state(env) {
   const [topics, sources, vapid] = await env.DB.batch([
     env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at"),
-    env.DB.prepare("SELECT id, title, site FROM sources WHERE hidden = 0 ORDER BY position, created_at"),
+    env.DB.prepare("SELECT s.id, s.title, s.site, COALESCE((SELECT MAX(f.failures) FROM feeds f WHERE f.owner = s.id), 0) AS failures FROM sources s WHERE s.hidden = 0 ORDER BY s.position, s.created_at"),
     metaQuery(env, "vapid")
   ]);
   const stored = vapid.results[0]?.value;
@@ -815,7 +817,7 @@ async function notify(env, now, touched) {
     body: best.lead.source,
     lang: "el",
     tag: best.story,
-    navigate: `${origin}/`,
+    navigate: `${origin}/api/open/${best.lead.id}`,
     silent: false
   };
   const gone = [];
@@ -841,11 +843,43 @@ async function notify(env, now, touched) {
   return best.story;
 }
 
+async function openRoute(request, env, ctx) {
+  const url = new URL(request.url);
+  const [, id] = url.pathname.match(ARTICLE_OPEN);
+  const row = await env.DB.prepare("SELECT id, url, vector, opened_at FROM articles WHERE id = ?1").bind(id).first();
+  if (!row) return Response.redirect(new URL("/", url), 302);
+  const target = /^https?:\/\//i.test(row.url) ? row.url : new URL("/", url).href;
+  if (!row.opened_at) {
+    ctx.waitUntil(
+      (async () => {
+        const statements = [env.DB.prepare("UPDATE articles SET opened_at = COALESCE(opened_at, ?2) WHERE id = ?1").bind(row.id, Date.now())];
+        const vector = decodeVector(row.vector);
+        if (vector) {
+          const profile = learn(decodeProfile(await getMeta(env, "profile")), vector, WEIGHTS.open);
+          statements.push(setMeta(env, "profile", encodeProfile(profile)));
+        }
+        await env.DB.batch(statements);
+      })().catch(() => {})
+    );
+  }
+  return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
 async function prune(env, now) {
-  await env.DB.batch([
+  const dead = (await env.DB.prepare("SELECT s.id, s.topic FROM sources s JOIN feeds f ON f.owner = s.id WHERE s.hidden = 1 AND f.failures >= ?1").bind(DEAD_FAILURES).all()).results;
+  const statements = [
     env.DB.prepare("DELETE FROM articles WHERE saved_at IS NULL AND seen_at < ?1").bind(now - RETENTION_MS),
     env.DB.prepare("DELETE FROM meta WHERE key LIKE 'sent:%' AND key < ?1").bind(`sent:${athensDay(now - 2 * 86400000)}`)
-  ]);
+  ];
+  for (const row of dead) {
+    statements.push(
+      env.DB.prepare("DELETE FROM articles WHERE owner = ?1 AND +saved_at IS NULL").bind(row.id),
+      env.DB.prepare("DELETE FROM feeds WHERE owner = ?1").bind(row.id),
+      env.DB.prepare("DELETE FROM sources WHERE id = ?1").bind(row.id)
+    );
+  }
+  await env.DB.batch(statements);
+  for (const topic of new Set(dead.map((row) => row.topic).filter(Boolean))) await reopen(env, topic);
 }
 
 const ROUTES = {
@@ -865,11 +899,12 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/signin") return Response.redirect(new URL("/", url));
     const picture = PICTURE.test(url.pathname);
-    const route = picture ? imageRoute : Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
+    const articleOpen = ARTICLE_OPEN.test(url.pathname);
+    const route = picture ? imageRoute : articleOpen ? openRoute : Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
     if (!route) return json({ error: "not_found" }, 404);
-    if (request.method !== (picture ? "GET" : "POST")) return json({ error: "method_not_allowed" }, 405);
+    if (request.method !== (picture || articleOpen ? "GET" : "POST")) return json({ error: "method_not_allowed" }, 405);
     const site = request.headers.get("sec-fetch-site");
-    if (site && site !== "same-origin") return json({ error: "cross_site" }, 403);
+    if (site && site !== "same-origin" && !(articleOpen && site === "none")) return json({ error: "cross_site" }, 403);
     const access = await checkAccess(request, url, env);
     if (access === "unavailable") return json({ error: "access_unavailable" }, 503);
     if (access !== "ok") return json({ error: "forbidden" }, 403);

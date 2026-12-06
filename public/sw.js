@@ -64,7 +64,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/cdn-cgi/")) return;
   event.respondWith(shellFirst(request, request.mode === "navigate" ? "/" : request));
 });
 
@@ -91,9 +91,16 @@ self.addEventListener("notificationclick", (event) => {
   const target = new URL((event.notification.data && event.notification.data.navigate) || "/", self.location.origin);
   event.waitUntil(
     (async () => {
+      if (target.origin !== self.location.origin || target.pathname.startsWith("/api/open/")) {
+        return self.clients.openWindow(target.href);
+      }
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const open = windows.find((client) => new URL(client.url).origin === target.origin);
-      if (open) return open.focus();
+      if (open) {
+        await open.focus().catch(() => {});
+        if (open.url !== target.href) await open.navigate(target.href).catch(() => {});
+        return;
+      }
       return self.clients.openWindow(target.href);
     })()
   );

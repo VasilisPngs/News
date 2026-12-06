@@ -104,6 +104,8 @@ export function renderTopics(container) {
   manageList(container, t("topics"), rows, emptyState("sparkles", t("noTopics"), t("topicsEmptyHint")));
 }
 
+const FAILING_THRESHOLD = 3;
+
 export function renderSourceList(container) {
   const { sources } = appState();
   const host = (site) => {
@@ -113,11 +115,16 @@ export function renderSourceList(container) {
       return "";
     }
   };
+  const detail = (source) => {
+    const name = host(source.site);
+    if ((source.failures || 0) < FAILING_THRESHOLD) return name;
+    return name ? `${name} · ${t("sourceUnavailable")}` : t("sourceUnavailable");
+  };
   const rows = el(
     "div",
     { class: "list" },
     sources.map((source) =>
-      manageRow(source.id, source.title, host(source.site), {
+      manageRow(source.id, source.title, detail(source), {
         onRename: async () => {
           const title = await promptDialog(t("rename"), source.title, { label: t("namePlaceholder"), action: t("save"), cancel: t("cancel"), required: true });
           if (title) attempt(() => renameSource(source.id, title));
