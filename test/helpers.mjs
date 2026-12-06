@@ -53,48 +53,8 @@ export function context() {
   };
 }
 
-function wordVector(text) {
-  const vector = new Array(768).fill(0);
-  for (const word of text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
-    let hash = 0;
-    for (const char of word) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
-    vector[hash % 768] += 1;
-  }
-  vector[767] += 0.01;
-  return vector;
-}
-
-export function ai({ sites = [], relevant = () => true } = {}) {
-  const calls = [];
-  return {
-    calls,
-    run: async (model, input) => {
-      calls.push({ model, input });
-      if (model === "@cf/google/embeddinggemma-2") return { object: "list", data: input.input.map((text, index) => ({ object: "embedding", index, embedding: wordVector(text) })) };
-      if (model !== "@cf/google/gemma-4-26b-a4b-it") throw new Error(`unexpected model ${model}`);
-      if (input.response_format?.json_schema?.name !== "headlines") return { choices: [{ message: { role: "assistant", content: JSON.stringify({ feeds: sites }) } }] };
-      const prompt = input.messages[0].content;
-      const topic = prompt.match(/about "([^"]+)"/)[1];
-      const numbers = [...prompt.matchAll(/^(\d+)\. (.+)$/gm)].filter(([, , title]) => relevant(topic, title)).map(([, number]) => Number(number));
-      return { choices: [{ message: { role: "assistant", content: JSON.stringify({ numbers }) } }] };
-    }
-  };
-}
-
 export function environment(overrides = {}) {
-  return { DB: database(), AI: ai(), ACCESS_TEAM_DOMAIN: "team.example", ACCESS_AUD: "aud-1", ...overrides };
-}
-
-export function cosine(a, b) {
-  let dot = 0;
-  let left = 0;
-  let right = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    dot += a[index] * b[index];
-    left += a[index] * a[index];
-    right += b[index] * b[index];
-  }
-  return dot / Math.sqrt(left * right);
+  return { DB: database(), ACCESS_TEAM_DOMAIN: "team.example", ACCESS_AUD: "aud-1", ...overrides };
 }
 
 export function network(routes) {
@@ -118,14 +78,6 @@ export async function api(worker, env, path, body, { host = "localhost", method 
   await ctx.settle();
   return { status: response.status, json: await response.json().catch(() => null) };
 }
-
-export const rss = (items, title = "Feed") =>
-  `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${title}</title><link>https://site.example/</link>${items
-    .map(
-      (item) =>
-        `<item><title>${item.title}</title><link>${item.link}</link><pubDate>${new Date(item.at).toUTCString()}</pubDate></item>`
-    )
-    .join("")}</channel></rss>`;
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -157,4 +109,3 @@ export async function decrypt(body, { pair, subscription }) {
   assert.equal(plain.at(-1), 2);
   return decoder.decode(plain.slice(0, -1));
 }
-

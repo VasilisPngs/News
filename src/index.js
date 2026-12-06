@@ -130,7 +130,7 @@ const unpool = (env, topic) => [
   env.DB.prepare("DELETE FROM sources WHERE hidden = 1 AND topic = ?1").bind(topic)
 ];
 
-export function targets(text) {
+function targets(text) {
   const found = [];
   for (const [match] of String(text || "").matchAll(/https?:\/\/[^\s"'<>()[\]{}|\\^`]+|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b/gi)) {
     const target = /^https?:/i.test(match) ? normalizeSite(match.replace(/[.,;:!?*]+$/, "")) : match.toLowerCase().replace(/^www\./, "");
@@ -187,7 +187,7 @@ async function suggest(env, topic, now) {
   return found.length;
 }
 
-export async function suggestNext(env, now) {
+async function suggestNext(env, now) {
   const topic = await env.DB.prepare(
     "SELECT id, name FROM topics t WHERE pooled_at IS NULL OR (pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) ORDER BY created_at LIMIT 1"
   )
@@ -230,7 +230,7 @@ const reopen = (env, topic) =>
     .bind(topic, POOL_MIN, SUGGEST_ROUNDS * SUGGEST_COUNT)
     .run();
 
-export async function tryCandidates(env, now = Date.now(), topic = null) {
+async function tryCandidates(env, now = Date.now(), topic = null) {
   const rows = (
     await (topic
       ? env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 AND c.topic = ?2 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN, topic)
@@ -384,7 +384,7 @@ function next(pool, value, previous) {
   return best;
 }
 
-export function pick(rows, now, limit = FOR_YOU_LIMIT) {
+function pick(rows, now, limit = FOR_YOU_LIMIT) {
   const sorted = rows.map((row) => row.affinity).sort((a, b) => a - b);
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
   const quartile = sorted.length ? sorted[Math.floor(sorted.length / 4)] : 0;
@@ -624,7 +624,7 @@ async function ingest(env, now, additions) {
   return touched;
 }
 
-export async function backfill(env, now) {
+async function backfill(env, now) {
   let topicsEmbedded = false;
   const unembeddedTopics = (await env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL").all()).results;
   if (unembeddedTopics.length > 0) {
@@ -655,14 +655,14 @@ export async function backfill(env, now) {
   return rows.length;
 }
 
-export async function posters(env) {
+async function posters(env) {
   const rows = (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN).all()).results;
   const found = await Promise.all(rows.map((row) => pageImage(row.url)));
   if (rows.length) await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND image IS NULL").bind(row.id, found[index])));
   return rows.length;
 }
 
-export async function icons(env) {
+async function icons(env) {
   const rows = (await env.DB.prepare("SELECT id, site FROM sources WHERE icon IS NULL LIMIT 2").all()).results;
   for (const row of rows) await env.DB.prepare("UPDATE sources SET icon = ?2 WHERE id = ?1").bind(row.id, await siteIcon(row.site)).run();
   return rows.length;
@@ -698,7 +698,7 @@ function conditional(feed) {
   return headers;
 }
 
-export async function refresh(env, now, { owner = null, hidden = null } = {}) {
+async function refresh(env, now, { owner = null, hidden = null } = {}) {
   const due = owner
     ? await env.DB.prepare("SELECT * FROM feeds WHERE owner = ?1").bind(owner).all()
     : hidden !== null
@@ -776,7 +776,7 @@ async function threshold(env, now) {
   return bar;
 }
 
-export async function notify(env, now, touched) {
+async function notify(env, now, touched) {
   const part = Math.floor((athensMinute(now) - NOTIFY_FROM_MINUTE) / NOTIFY_PART_MINUTES);
   if (touched.size === 0 || part < 0) return null;
   const counter = `sent:${athensDay(now)}`;
@@ -841,7 +841,7 @@ export async function notify(env, now, touched) {
   return best.story;
 }
 
-export async function prune(env, now) {
+async function prune(env, now) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM articles WHERE saved_at IS NULL AND seen_at < ?1").bind(now - RETENTION_MS),
     env.DB.prepare("DELETE FROM meta WHERE key LIKE 'sent:%' AND key < ?1").bind(`sent:${athensDay(now - 2 * 86400000)}`)

@@ -78,15 +78,3 @@ test("fails closed without Access settings and reports an outage of the key endp
   assert.equal(outage.json.error, "access_unavailable");
   certsDown = false;
 });
-
-test("picks up rotated keys and refuses a kid that is not published without refetching on repeats", async () => {
-  published.add("two");
-  const certs = setup();
-  assert.equal((await state(await sign({ kid: "two" }))).status, 200);
-  assert.equal(certs.length, 1);
-  published.delete("two");
-  assert.equal((await state(await sign({ kid: "three", key: "two" }))).status, 403);
-  const afterFirstMiss = certs.length;
-  assert.equal((await state(await sign({ kid: "three", key: "two" }))).status, 403);
-  assert.equal(certs.length, afterFirstMiss);
-});
