@@ -384,7 +384,7 @@ function next(pool, value, previous) {
   return best;
 }
 
-function pick(rows, now, limit = FOR_YOU_LIMIT) {
+function pick(rows, now) {
   const sorted = rows.map((row) => row.affinity).sort((a, b) => a - b);
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
   const quartile = sorted.length ? sorted[Math.floor(sorted.length / 4)] : 0;
@@ -394,7 +394,7 @@ function pick(rows, now, limit = FOR_YOU_LIMIT) {
   const usual = rows.filter((row) => row.affinity >= median).sort((a, b) => score(b) - score(a));
   const fresh = rows.filter((row) => row.affinity >= quartile && row.affinity < median).sort((a, b) => novelty(b) - novelty(a));
   const picked = [];
-  while (picked.length < limit && usual.length) {
+  while (picked.length < FOR_YOU_LIMIT && usual.length) {
     const exploring = (picked.length + 1) % EXPLORE_EVERY === 0 && fresh.length > 0;
     const pool = exploring ? fresh : usual;
     picked.push(pool.splice(next(pool, exploring ? novelty : score, picked.at(-1)), 1)[0]);

@@ -88,11 +88,11 @@ async function hkdf(salt, secret, info, length) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, length * 8));
 }
 
-export async function device(endpoint = "https://web.push.apple.com/QGuQyavXutnMH6ixG5yj") {
+export async function device() {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
   const key = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
   const auth = crypto.getRandomValues(new Uint8Array(16));
-  return { pair, subscription: { endpoint, keys: { p256dh: base64UrlEncode(key), auth: base64UrlEncode(auth) } } };
+  return { pair, subscription: { endpoint: "https://web.push.apple.com/QGuQyavXutnMH6ixG5yj", keys: { p256dh: base64UrlEncode(key), auth: base64UrlEncode(auth) } } };
 }
 
 export async function decrypt(body, { pair, subscription }) {
