@@ -53,8 +53,8 @@ export function context() {
   };
 }
 
-export function environment(overrides = {}) {
-  return { DB: database(), ACCESS_TEAM_DOMAIN: "team.example", ACCESS_AUD: "aud-1", ...overrides };
+export function environment() {
+  return { DB: database(), ACCESS_TEAM_DOMAIN: "team.example", ACCESS_AUD: "aud-1" };
 }
 
 export function network(routes) {
