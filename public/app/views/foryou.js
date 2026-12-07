@@ -74,8 +74,6 @@ function page(state) {
 
 export function renderForYou(container) {
   container.dataset.title = t("forYouTitle");
-  if (appState().topics.length) barActions.append(iconButton("refresh", t("refresh"), refreshNow));
-  barActions.append(iconButton("add", t("newTopic"), newTopic));
   if (appState().topics.length === 0) {
     container.append(
       emptyState("sparkles", t("noTopics"), t("noTopicsHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: newTopic })),
@@ -83,6 +81,7 @@ export function renderForYou(container) {
     );
     return;
   }
+  barActions.append(iconButton("refresh", t("refresh"), refreshNow), iconButton("add", t("newTopic"), newTopic));
   loadFeed("foryou").catch(() => {});
   const current = feed("foryou");
   if (!current && !feedFailed("foryou")) {
