@@ -176,7 +176,7 @@ a {
 }
 
 #app {
-  min-height: var(--shell-min, calc(100% + 1px));
+  min-height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -1034,19 +1034,19 @@ label.list-item {
 }
 
 .empty.page {
-  min-height: 56dvh;
+  flex: 1 0 auto;
   justify-content: center;
 }
 
 .loading {
   display: grid;
   place-items: center;
-  min-height: 56dvh;
+  flex: 1 0 auto;
   animation: fade-in var(--md-default-effects) 0.3s both;
 }
 
 .loading.more {
-  min-height: 0;
+  flex: none;
 }
 
 .loading-indicator {
