@@ -158,8 +158,8 @@ const HEADLINE_LIST = { name: "headlines", schema: { type: "object", properties:
 async function suggest(env, topic, now) {
   const tried = (await env.DB.prepare("SELECT target FROM candidates WHERE topic = ?1").bind(topic.id).all()).results.map((row) => row.target);
   const avoid = tried.length ? ` Leave out these, which were tried already: ${tried.join(", ")}.` : "";
-  let text = "";
-  let raw = null;
+  let text;
+  let raw;
   try {
     const result = await env.AI.run(TEXT_MODEL, {
       messages: [
