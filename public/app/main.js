@@ -1,6 +1,6 @@
 import { startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar } from "./dom.js";
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
-import { storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
+import { appState, storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
 import { renderForYou } from "./views/foryou.js";
 import { renderSources } from "./views/sources.js";
@@ -88,7 +88,8 @@ function render(force = false) {
   const update = () => {
     if (changed) draw();
     else keepFocus(app, draw);
-    setPull(route.name === "foryou" || route.name === "sources" ? route.name : null, () => pullRefresh(route.name, readLocal("news.source")));
+    const pullable = (route.name === "foryou" && appState().topics.length > 0) || (route.name === "sources" && appState().sources.length > 0);
+    setPull(pullable ? route.name : null, () => pullRefresh(route.name, readLocal("news.source")));
     if (changed) {
       lastRouteKey = key;
       lastTab = route.tab;

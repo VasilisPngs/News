@@ -156,8 +156,16 @@ const FEED_LIST = { name: "feeds", schema: { type: "object", properties: { feeds
 const HEADLINE_LIST = { name: "headlines", schema: { type: "object", properties: { numbers: { type: "array", items: { type: "integer" } } }, required: ["numbers"] }, strict: true };
 
 async function suggest(env, topic, now) {
-  const tried = (await env.DB.prepare("SELECT target FROM candidates WHERE topic = ?1").bind(topic.id).all()).results.map((row) => row.target);
-  const avoid = tried.length ? ` Leave out these, which were tried already: ${tried.join(", ")}.` : "";
+  const [triedRows, topicRows, sourceRows] = await env.DB.batch([
+    env.DB.prepare("SELECT target FROM candidates WHERE topic = ?1").bind(topic.id),
+    env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at"),
+    env.DB.prepare("SELECT feed FROM sources")
+  ]);
+  const tried = triedRows.results.map((row) => row.target);
+  const others = topicRows.results.filter((row) => row.id !== topic.id).map((row) => row.name);
+  const skipped = [...new Set([...tried, ...sourceRows.results.map((row) => row.feed)])];
+  const context = others.length ? ` The user's other interests include ${others.join(", ")} (use these only to understand which sense of "${topic.name}" is meant).` : "";
+  const avoid = skipped.length ? ` Leave out these, which are already used or tried: ${skipped.join(", ")}.` : "";
   let text;
   let raw;
   try {
@@ -165,7 +173,7 @@ async function suggest(env, topic, now) {
       messages: [
         {
           role: "user",
-          content: `List ${SUGGEST_COUNT} RSS or Atom feeds of established news websites whose articles are mainly about "${topic.name}". Where a site has a section or tag feed for that subject, give that feed instead of the site's main feed. Mix Greek sites with major international sites, all publishing in Greek or English.${avoid} Give the full feed URLs.`
+          content: `List ${SUGGEST_COUNT} RSS or Atom feeds of established news websites whose articles are mainly about "${topic.name}".${context} Where a site has a section or tag feed for that subject, give that feed instead of the site's main feed. Mix Greek sites with major international sites, all publishing in Greek or English.${avoid} Give the full feed URLs.`
         }
       ],
       response_format: { type: "json_schema", json_schema: FEED_LIST },
@@ -181,7 +189,7 @@ async function suggest(env, topic, now) {
   }
   const listed = targets(text);
   if (!listed.length && raw) console.error(JSON.stringify({ suggest_empty: JSON.stringify(raw).slice(0, 600) }));
-  const found = listed.filter((target) => !tried.includes(target)).slice(0, SUGGEST_COUNT);
+  const found = listed.filter((target) => !skipped.includes(target)).slice(0, SUGGEST_COUNT);
   await env.DB.batch([
     env.DB.prepare("UPDATE topics SET pooled_at = ?2 WHERE id = ?1").bind(topic.id, now),
     ...found.map((target) => env.DB.prepare("INSERT OR IGNORE INTO candidates (topic, target) VALUES (?1, ?2)").bind(topic.id, target))
@@ -189,18 +197,19 @@ async function suggest(env, topic, now) {
   return found.length;
 }
 
-async function judge(env, topic, items, now) {
+async function judge(env, topic, items, now, others = []) {
   const recent = items
     .filter((item) => item.published > now - RETENTION_MS)
     .toSorted((a, b) => b.published - a.published)
     .slice(0, JUDGE_ITEMS);
   if (recent.length === 0) return false;
+  const context = others.length ? ` (in the context of the user's other interests: ${others.join(", ")})` : "";
   try {
     const result = await env.AI.run(TEXT_MODEL, {
       messages: [
         {
           role: "user",
-          content: `These are the latest headlines of a news feed:\n${recent.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\n\nWhich of them are mainly about "${topic}" and written in Greek or English? Give their numbers.`
+          content: `These are the latest headlines of a news feed:\n${recent.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\n\nWhich of them are mainly about "${topic}"${context} and written in Greek or English? Give their numbers.`
         }
       ],
       response_format: { type: "json_schema", json_schema: HEADLINE_LIST },
@@ -232,11 +241,14 @@ async function tryCandidates(env, now = Date.now(), topic = null, preloaded = nu
         : env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
       ).all()
     ).results;
+  if (rows.length === 0) return [];
+  const allTopics = (await env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at").all()).results;
   const added = [];
   for (const row of rows) {
     const found = await discover(row.target).catch(() => null);
     const fresh = found && !(await env.DB.prepare("SELECT 1 AS hit FROM sources WHERE feed = ?1").bind(found.feed).first("hit"));
-    const fits = fresh ? await judge(env, row.name, found.items, now) : false;
+    const others = allTopics.filter((item) => item.id !== row.topic).map((item) => item.name);
+    const fits = fresh ? await judge(env, row.name, found.items, now, others) : false;
     if (fits === null) break;
     const statements = [env.DB.prepare("UPDATE candidates SET tried = 1 WHERE topic = ?1 AND target = ?2").bind(row.topic, row.target)];
     let candidateId = null;
@@ -495,10 +507,46 @@ async function refreshRoute(request, env) {
   return json({ added });
 }
 
+const IMAGE_FAIL_LIMIT = 3;
+const IMAGE_SKIP_MS = 6 * 3600000;
+const IMAGE_CACHE_MAX = 200;
+const imageFails = new Map();
+
+function imageHost(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+function skipResize(host, now) {
+  const entry = host && imageFails.get(host);
+  if (!entry) return false;
+  if (now >= entry.until) {
+    imageFails.delete(host);
+    return false;
+  }
+  return entry.count >= IMAGE_FAIL_LIMIT;
+}
+
+function noteResizeFail(host, now) {
+  if (!host) return;
+  const current = imageFails.get(host);
+  const count = current && now < current.until ? current.count + 1 : 1;
+  if (!current && imageFails.size >= IMAGE_CACHE_MAX) imageFails.delete(imageFails.keys().next().value);
+  imageFails.delete(host);
+  imageFails.set(host, { count, until: now + IMAGE_SKIP_MS });
+}
+
 async function imageRoute(request, env) {
   const [, id] = new URL(request.url).pathname.match(PICTURE);
   const source = await env.DB.prepare("SELECT image FROM articles WHERE id = ?1").bind(id).first("image");
   if (!source) return json({ error: "not_found" }, 404);
+  const host = imageHost(source);
+  const now = Date.now();
+  const redirect = () => new Response(null, { status: 302, headers: { location: source, "cache-control": "private, max-age=86400" } });
+  if (skipResize(host, now)) return redirect();
   const accept = request.headers.get("accept") || "";
   const format = /image\/avif/.test(accept) ? "avif" : /image\/webp/.test(accept) ? "webp" : null;
   const resized = await fetch(source, {
@@ -507,11 +555,13 @@ async function imageRoute(request, env) {
   }).catch(() => null);
   const outcome = resized && resized.headers.get("cf-resized");
   if (resized && resized.ok && outcome && !outcome.includes("err=")) {
+    if (host) imageFails.delete(host);
     return new Response(resized.body, { headers: { "content-type": resized.headers.get("content-type"), "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`, vary: "accept" } });
   }
   await resized?.body?.cancel();
+  if (outcome && outcome.includes("err=9408")) noteResizeFail(host, now);
   console.error(JSON.stringify({ thumbnail_failed: outcome || resized?.status || "unreachable" }));
-  return new Response(null, { status: 302, headers: { location: source, "cache-control": "private, max-age=86400" } });
+  return redirect();
 }
 
 async function pushRoute(request, env) {
@@ -923,18 +973,21 @@ export default {
       (async () => {
         const { touched } = await refresh(env, now);
         await notify(env, now, touched);
+        const hourly = new Date(now).getUTCMinutes() < 2;
+        const topicQuery = hourly
+          ? env.DB.prepare("SELECT id, name FROM topics t WHERE pooled_at IS NULL OR (pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) ORDER BY created_at LIMIT 1").bind(now - POOL_RETRY_MS)
+          : env.DB.prepare("SELECT id, name FROM topics WHERE pooled_at IS NULL ORDER BY created_at LIMIT 1");
         const [unembeddedTopics, unembeddedArticles, imagelessArticles, nextTopic, openCandidates] = await env.DB.batch([
           env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL"),
           env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH),
           env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN),
-          env.DB.prepare("SELECT id, name FROM topics t WHERE pooled_at IS NULL OR (pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) ORDER BY created_at LIMIT 1").bind(now - POOL_RETRY_MS),
+          topicQuery,
           env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
         ]);
         await backfill(env, now, { topics: unembeddedTopics.results, articles: unembeddedArticles.results });
         await posters(env, imagelessArticles.results);
         const suggested = nextTopic.results[0] ? await suggest(env, nextTopic.results[0], now) : 0;
         const pooled = await tryCandidates(env, now, null, suggested > 0 ? null : openCandidates.results);
-        const hourly = new Date(now).getUTCMinutes() < 2;
         if (pooled.length || hourly) await icons(env);
         if (hourly) {
           await rescore(env, now);
