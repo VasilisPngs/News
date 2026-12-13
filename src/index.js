@@ -189,15 +189,6 @@ async function suggest(env, topic, now) {
   return found.length;
 }
 
-async function suggestNext(env, now) {
-  const topic = await env.DB.prepare(
-    "SELECT id, name FROM topics t WHERE pooled_at IS NULL OR (pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) ORDER BY created_at LIMIT 1"
-  )
-    .bind(now - POOL_RETRY_MS)
-    .first();
-  return topic ? suggest(env, topic, now) : 0;
-}
-
 async function judge(env, topic, items, now) {
   const recent = items
     .filter((item) => item.published > now - RETENTION_MS)
@@ -232,13 +223,15 @@ const reopen = (env, topic) =>
     .bind(topic, POOL_MIN, SUGGEST_ROUNDS * SUGGEST_COUNT)
     .run();
 
-async function tryCandidates(env, now = Date.now(), topic = null) {
-  const rows = (
-    await (topic
-      ? env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 AND c.topic = ?2 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN, topic)
-      : env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
-    ).all()
-  ).results;
+async function tryCandidates(env, now = Date.now(), topic = null, preloaded = null) {
+  const rows =
+    preloaded ??
+    (
+      await (topic
+        ? env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 AND c.topic = ?2 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN, topic)
+        : env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
+      ).all()
+    ).results;
   const added = [];
   for (const row of rows) {
     const found = await discover(row.target).catch(() => null);
@@ -578,18 +571,21 @@ async function reportRoute(request) {
   return json({ ok: true });
 }
 
-async function interests(env) {
-  const [topics, profile] = await env.DB.batch([env.DB.prepare("SELECT vector FROM topics"), metaQuery(env, "profile")]);
+function parseInterests(topics, profile) {
   return { topics: topics.results.map((topic) => decodeVector(topic.vector)).filter(Boolean), profile: decodeProfile(profile.results[0]?.value) };
 }
 
 async function enrich(env, now, list) {
-  const [vectors, taste, recent] = await Promise.all([
+  const [vectors, [topics, profile, recent]] = await Promise.all([
     embed(env, list.map((entry) => TITLE_TASK + entry.title)),
-    interests(env),
-    env.DB.prepare("SELECT story, vector FROM articles WHERE vector IS NOT NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, STORY_SCAN).all()
+    env.DB.batch([
+      env.DB.prepare("SELECT vector FROM topics"),
+      metaQuery(env, "profile"),
+      env.DB.prepare("SELECT story, vector FROM articles WHERE vector IS NOT NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, STORY_SCAN)
+    ])
   ]);
   if (vectors.length !== list.length) return null;
+  const taste = parseInterests(topics, profile);
   const group = grouper(recent.results.map((row) => ({ story: row.story, vector: decodeVector(row.vector) })));
   return list.map((entry, index) => ({
     story: group(entry.id, vectors[index]),
@@ -622,13 +618,12 @@ async function ingest(env, now, additions) {
       entry.item.image || null
     );
   });
-  for (const batch of chunks(statements, 50)) await env.DB.batch(batch);
-  return touched;
+  return { touched, statements };
 }
 
-async function backfill(env, now) {
+async function backfill(env, now, preloaded = null) {
   let topicsEmbedded = false;
-  const unembeddedTopics = (await env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL").all()).results;
+  const unembeddedTopics = preloaded ? preloaded.topics : (await env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL").all()).results;
   if (unembeddedTopics.length > 0) {
     const topicVectors = await embed(env, unembeddedTopics.map((topic) => topic.name));
     if (topicVectors.length === unembeddedTopics.length) {
@@ -638,7 +633,7 @@ async function backfill(env, now) {
       topicsEmbedded = true;
     }
   }
-  const rows = (await env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH).all()).results;
+  const rows = preloaded ? preloaded.articles : (await env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH).all()).results;
   if (rows.length === 0) {
     if (topicsEmbedded) await rescore(env, now);
     return 0;
@@ -657,10 +652,11 @@ async function backfill(env, now) {
   return rows.length;
 }
 
-async function posters(env) {
-  const rows = (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN).all()).results;
+async function posters(env, preloaded = null) {
+  const rows = preloaded ?? (await env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN).all()).results;
+  if (rows.length === 0) return 0;
   const found = await Promise.all(rows.map((row) => pageImage(row.url)));
-  if (rows.length) await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND image IS NULL").bind(row.id, found[index])));
+  await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE articles SET image = ?2 WHERE id = ?1 AND image IS NULL").bind(row.id, found[index])));
   return rows.length;
 }
 
@@ -671,10 +667,12 @@ async function icons(env) {
 }
 
 async function rescore(env, now) {
-  const [taste, rows] = await Promise.all([
-    interests(env),
-    env.DB.prepare("SELECT id, vector, affinity FROM articles WHERE vector IS NOT NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, RESCORE_LIMIT).all()
+  const [topics, profile, rows] = await env.DB.batch([
+    env.DB.prepare("SELECT vector FROM topics"),
+    metaQuery(env, "profile"),
+    env.DB.prepare("SELECT id, vector, affinity FROM articles WHERE vector IS NOT NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, RESCORE_LIMIT)
   ]);
+  const taste = parseInterests(topics, profile);
   const updates = [];
   for (const row of rows.results) {
     const next = affinity(decodeVector(row.vector), taste.profile, taste.topics);
@@ -759,8 +757,8 @@ async function refresh(env, now, { owner = null, hidden = null } = {}) {
       );
     }
   }
-  const touched = additions.length ? await ingest(env, now, additions) : new Set();
-  await env.DB.batch(updates);
+  const { touched, statements } = additions.length ? await ingest(env, now, additions) : { touched: new Set(), statements: [] };
+  for (const batch of chunks([...statements, ...updates], 50)) await env.DB.batch(batch);
   return { added: additions.length, touched };
 }
 
@@ -925,10 +923,17 @@ export default {
       (async () => {
         const { touched } = await refresh(env, now);
         await notify(env, now, touched);
-        await backfill(env, now);
-        await posters(env);
-        await suggestNext(env, now);
-        const pooled = await tryCandidates(env, now);
+        const [unembeddedTopics, unembeddedArticles, imagelessArticles, nextTopic, openCandidates] = await env.DB.batch([
+          env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL"),
+          env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH),
+          env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN),
+          env.DB.prepare("SELECT id, name FROM topics t WHERE pooled_at IS NULL OR (pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) ORDER BY created_at LIMIT 1").bind(now - POOL_RETRY_MS),
+          env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
+        ]);
+        await backfill(env, now, { topics: unembeddedTopics.results, articles: unembeddedArticles.results });
+        await posters(env, imagelessArticles.results);
+        const suggested = nextTopic.results[0] ? await suggest(env, nextTopic.results[0], now) : 0;
+        const pooled = await tryCandidates(env, now, null, suggested > 0 ? null : openCandidates.results);
         const hourly = new Date(now).getUTCMinutes() < 2;
         if (pooled.length || hourly) await icons(env);
         if (hourly) {

@@ -27,23 +27,70 @@ export const encodeProfile = (profile) => toBase64(profile);
 
 export const decodeProfile = (text) => (text ? new Float32Array(Uint8Array.fromBase64(text).buffer) : null);
 
-const norms = new WeakMap();
+const invLengths = new WeakMap();
+
+function squaresInt(vector) {
+  let s0 = 0;
+  let s1 = 0;
+  let s2 = 0;
+  let s3 = 0;
+  let index = 0;
+  const limit = vector.length - 3;
+  for (; index < limit; index += 4) {
+    const v0 = vector[index];
+    const v1 = vector[index + 1];
+    const v2 = vector[index + 2];
+    const v3 = vector[index + 3];
+    s0 = (s0 + v0 * v0) | 0;
+    s1 = (s1 + v1 * v1) | 0;
+    s2 = (s2 + v2 * v2) | 0;
+    s3 = (s3 + v3 * v3) | 0;
+  }
+  let sum = (s0 + s1 + s2 + s3) | 0;
+  for (; index < vector.length; index += 1) sum = (sum + vector[index] * vector[index]) | 0;
+  return sum;
+}
 
 function squares(vector) {
+  if (vector instanceof Int8Array) return squaresInt(vector);
   let sum = 0;
   for (let index = 0; index < vector.length; index += 1) sum += vector[index] * vector[index];
   return sum;
 }
 
-function cachedSquares(vector) {
-  return norms.getOrInsertComputed(vector, squares);
+function invLength(vector) {
+  const sum = squares(vector);
+  return sum ? 1 / Math.sqrt(sum) : 0;
 }
 
-function similarity(a, left, b, right) {
-  if (!a || !b || a.length !== b.length || !left || !right) return 0;
-  let dot = 0;
-  for (let index = 0; index < a.length; index += 1) dot += a[index] * b[index];
-  return dot / Math.sqrt(left * right);
+function cachedInvLength(vector) {
+  return invLengths.getOrInsertComputed(vector, invLength);
+}
+
+function dot(a, b) {
+  let s0 = 0;
+  let s1 = 0;
+  let s2 = 0;
+  let s3 = 0;
+  let index = 0;
+  const limit = a.length - 3;
+  for (; index < limit; index += 4) {
+    s0 = (s0 + a[index] * b[index]) | 0;
+    s1 = (s1 + a[index + 1] * b[index + 1]) | 0;
+    s2 = (s2 + a[index + 2] * b[index + 2]) | 0;
+    s3 = (s3 + a[index + 3] * b[index + 3]) | 0;
+  }
+  let sum = (s0 + s1 + s2 + s3) | 0;
+  for (; index < a.length; index += 1) sum = (sum + a[index] * b[index]) | 0;
+  return sum;
+}
+
+function similarity(a, invA, b, invB) {
+  if (!a || !b || a.length !== b.length || !invA || !invB) return 0;
+  if (a instanceof Int8Array && b instanceof Int8Array) return dot(a, b) * invA * invB;
+  let sum = 0;
+  for (let index = 0; index < a.length; index += 1) sum += a[index] * b[index];
+  return sum * invA * invB;
 }
 
 export function learn(profile, vector, weight) {
@@ -54,10 +101,10 @@ export function learn(profile, vector, weight) {
 }
 
 export function affinity(vector, profile, topics) {
-  const own = vector ? squares(vector) : 0;
+  const own = vector ? invLength(vector) : 0;
   let topical = 0;
-  for (const topic of topics) topical = Math.max(topical, similarity(vector, own, topic, cachedSquares(topic)));
-  return profile ? 0.5 * similarity(vector, own, profile, cachedSquares(profile)) + 0.5 * topical : topical;
+  for (const topic of topics) topical = Math.max(topical, similarity(vector, own, topic, cachedInvLength(topic)));
+  return profile ? 0.5 * similarity(vector, own, profile, cachedInvLength(profile)) + 0.5 * topical : topical;
 }
 
 export function tokens(title) {
@@ -68,26 +115,20 @@ export function tokens(title) {
   return [...new Set(words)].slice(0, 16);
 }
 
-function dot(a, b) {
-  let sum = 0;
-  for (let index = 0; index < a.length; index += 1) sum = (sum + a[index] * b[index]) | 0;
-  return sum;
-}
-
 export function grouper(recent) {
-  const members = recent.map(({ story, vector }) => ({ story, vector, length: Math.sqrt(squares(vector)) }));
+  const members = recent.map(({ story, vector }) => ({ story, vector, inv: invLength(vector) }));
   return (id, vector) => {
-    const length = Math.sqrt(squares(vector));
+    const inv = invLength(vector);
     let story = id;
     let closest = SAME_STORY;
     for (const member of members) {
-      const similarity = dot(vector, member.vector) / (length * member.length);
-      if (similarity >= closest) {
-        closest = similarity;
+      const value = dot(vector, member.vector) * inv * member.inv;
+      if (value >= closest) {
+        closest = value;
         story = member.story;
       }
     }
-    members.push({ story, vector, length });
+    members.push({ story, vector, inv });
     return story;
   };
 }
