@@ -537,8 +537,6 @@ export function swipeAction(content, symbol, onAction) {
 
 export const filterChip = (label, selected, onClick) => el("button", { class: selected ? "chip on" : "chip", type: "button", ariaPressed: String(selected), onclick: onClick }, [selected ? icon("check") : null, label]);
 
-export const assistChip = (label, onClick) => el("button", { class: "chip assist", type: "button", onclick: onClick }, [icon("add"), label]);
-
 export function chipStrip(chips) {
   const strip = el("div", { class: "chips" }, chips);
   requestAnimationFrame(() => {

@@ -1,4 +1,4 @@
-import { el, iconButton, emptyState, promptDialog, snackbar, loading, assistChip } from "../dom.js";
+import { el, icon, iconButton, emptyState, promptDialog, snackbar, loading } from "../dom.js";
 import { t, CATEGORIES } from "../i18n.js";
 import { appState, feed, loadFeed, addTopic, markSeen, feedFailed } from "../store.js";
 import { articleList } from "./articles.js";
@@ -63,8 +63,12 @@ async function newTopic() {
   }
 }
 
-function categoryChips() {
-  return el("div", { class: "chips wrap" }, CATEGORIES.map((name) => assistChip(name, () => addTopic(name).catch(() => snackbar(t("actionFailed"))))));
+function categoryButtons() {
+  return el(
+    "div",
+    { class: "chips wrap" },
+    CATEGORIES.map((name) => el("button", { class: "btn outlined xs", type: "button", onclick: () => addTopic(name).catch(() => snackbar(t("actionFailed"))) }, [icon("add"), name]))
+  );
 }
 
 function page(state) {
@@ -77,7 +81,7 @@ export function renderForYou(container) {
   if (appState().topics.length === 0) {
     container.append(
       emptyState("sparkles", t("noTopics"), t("noTopicsHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: newTopic })),
-      el("section", { class: "group" }, [el("h2", { text: t("categories") }), categoryChips()])
+      el("section", { class: "group" }, [el("h2", { text: t("categories") }), categoryButtons()])
     );
     return;
   }
