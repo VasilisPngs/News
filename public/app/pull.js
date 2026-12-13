@@ -108,8 +108,14 @@ function release() {
   else place(0, true);
 }
 
+function cancel() {
+  if (!start) return;
+  reset();
+  place(0, true);
+}
+
 addEventListener("touchend", release, { passive: true });
-addEventListener("touchcancel", release, { passive: true });
+addEventListener("touchcancel", cancel, { passive: true });
 
 export function refreshNow() {
   if (!key || busy) return;

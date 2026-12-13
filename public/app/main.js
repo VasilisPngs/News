@@ -129,10 +129,11 @@ function swScriptUrl() {
 }
 
 function watchServiceWorker() {
-  const replacing = Boolean(navigator.serviceWorker.controller);
+  let replacing = Boolean(navigator.serviceWorker.controller);
   let updated = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (replacing) updated = true;
+    else replacing = true;
   });
   navigator.serviceWorker.ready.then((registration) => {
     let checkedAt = Date.now();

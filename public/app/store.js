@@ -142,8 +142,10 @@ export function loadMore(tab, source = null) {
   const current = feed(tab, source);
   const last = current && current.items.at(-1);
   if (!last || current.more === false || extending.has(key) || loading.has(key)) return;
+  const gen = generations.get(key) || 0;
   const request = post("/api/feed", { tab, source, before: { at: last.published, id: last.id } })
     .then(({ items = [], more = false }) => {
+      if ((generations.get(key) || 0) !== gen) return;
       const latest = feeds.get(key) || current;
       const known = new Set(latest.items.map((item) => item.id));
       feeds.set(key, { ...latest, items: [...latest.items, ...items.filter((item) => !known.has(item.id))], more });

@@ -835,12 +835,15 @@ async function notify(env, now, touched) {
     })
   );
   if (delivered === 0 && gone.length === 0) return null;
-  await env.DB.batch([
-    env.DB.prepare("UPDATE articles SET notified_at = ?2 WHERE story = ?1").bind(best.story, now),
-    setMeta(env, counter, part + 1),
-    ...gone.map((endpoint) => env.DB.prepare("DELETE FROM subscriptions WHERE endpoint = ?1").bind(endpoint))
-  ]);
-  return best.story;
+  const statements = gone.map((endpoint) => env.DB.prepare("DELETE FROM subscriptions WHERE endpoint = ?1").bind(endpoint));
+  if (delivered > 0) {
+    statements.unshift(
+      env.DB.prepare("UPDATE articles SET notified_at = ?2 WHERE story = ?1").bind(best.story, now),
+      setMeta(env, counter, part + 1)
+    );
+  }
+  await env.DB.batch(statements);
+  return delivered > 0 ? best.story : null;
 }
 
 async function openRoute(request, env, ctx) {
