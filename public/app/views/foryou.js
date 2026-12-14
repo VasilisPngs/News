@@ -29,6 +29,14 @@ function seen(id) {
   flushTimer = setTimeout(flush, FLUSH_MS);
 }
 
+export function stopForYou() {
+  observer?.disconnect();
+  observer = null;
+  timers.forEach(clearTimeout);
+  timers.clear();
+  flush();
+}
+
 function watchSeen(root) {
   observer?.disconnect();
   timers.forEach(clearTimeout);
@@ -54,7 +62,8 @@ addEventListener("visibilitychange", () => {
 });
 
 async function newTopic() {
-  const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), cancel: t("cancel"), required: true });
+  const taken = (next) => appState().topics.some((topic) => topic.name.toLocaleLowerCase() === next.toLocaleLowerCase());
+  const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), cancel: t("cancel"), required: true, invalid: taken });
   if (!name) return;
   try {
     await addTopic(name);
@@ -79,6 +88,7 @@ function page(state) {
 export function renderForYou(container) {
   container.dataset.title = t("forYouTitle");
   if (appState().topics.length === 0) {
+    stopForYou();
     container.append(
       emptyState("sparkles", t("noTopics"), t("noTopicsHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: newTopic })),
       el("section", { class: "group" }, [el("h2", { text: t("categories") }), categoryButtons()])
@@ -89,10 +99,12 @@ export function renderForYou(container) {
   loadFeed("foryou").catch(() => {});
   const current = feed("foryou");
   if (!current && !feedFailed("foryou")) {
+    stopForYou();
     container.append(loading());
     return;
   }
   if (!current || current.items.length === 0) {
+    stopForYou();
     container.append(page(emptyState("sparkles", t("searching"), t("searchingHint"))));
     return;
   }

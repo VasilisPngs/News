@@ -6,7 +6,7 @@ const STOP = new Set(
     .map((word) => fold(word))
 );
 
-function fold(word) {
+export function fold(word) {
   return word.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ς/g, "σ");
 }
 
@@ -58,7 +58,7 @@ function squares(vector) {
   return sum;
 }
 
-function invLength(vector) {
+export function invLength(vector) {
   const sum = squares(vector);
   return sum ? 1 / Math.sqrt(sum) : 0;
 }
@@ -116,7 +116,7 @@ export function tokens(title) {
 }
 
 export function grouper(recent) {
-  const members = recent.map(({ story, vector }) => ({ story, vector, inv: invLength(vector) }));
+  const members = recent.map(({ story, vector, inv }) => ({ story, vector, inv: inv ?? invLength(vector) }));
   return (id, vector) => {
     const inv = invLength(vector);
     let story = id;

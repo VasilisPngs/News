@@ -9,7 +9,7 @@ const POOL_DELAYS = [5000, 15000, 30000, 60000, 120000];
 
 export const storeEvents = new EventTarget();
 
-let state = readJson("news.state") || { topics: [], sources: [], pushKey: null };
+let state = readJson("news.state") || { topics: [], sources: [], discovered: [], pushKey: null };
 const feeds = new Map();
 const loading = new Map();
 const extending = new Map();
@@ -71,7 +71,7 @@ export const status = () => ({ auth, offline });
 export const appState = () => state;
 
 function setState(next) {
-  state = { topics: next.topics || [], sources: next.sources || [], pushKey: next.pushKey || null };
+  state = { topics: next.topics || [], sources: next.sources || [], discovered: next.discovered || [], pushKey: next.pushKey || null };
   writeJson("news.state", state);
   changed();
 }
@@ -80,11 +80,14 @@ export async function loadState() {
   setState(await post("/api/state"));
 }
 
-const feedKey = (tab, source) => (tab === "sources" && source ? `sources:${source}` : tab);
+const feedKey = (tab, source, q = "") => {
+  const base = tab === "sources" && source ? `sources:${source}` : tab;
+  return q ? `${base}?${q}` : base;
+};
 
-export function feed(tab, source = null) {
-  const key = feedKey(tab, source);
-  if (!feeds.has(key)) {
+export function feed(tab, source = null, q = "") {
+  const key = feedKey(tab, source, q);
+  if (!q && !feeds.has(key)) {
     const stored = readJson(`news.feed.${key}`);
     if (stored) feeds.set(key, stored);
   }
@@ -94,25 +97,25 @@ export function feed(tab, source = null) {
 const failed = new Set();
 const generations = new Map();
 
-export const feedFailed = (tab, source = null) => failed.has(feedKey(tab, source));
+export const feedFailed = (tab, source = null, q = "") => failed.has(feedKey(tab, source, q));
 
-export function loadFeed(tab, source = null, force = false) {
-  const key = feedKey(tab, source);
-  const current = feed(tab, source);
+export function loadFeed(tab, source = null, force = false, q = "", reset = false) {
+  const key = feedKey(tab, source, q);
+  const current = feed(tab, source, q);
   if (!force && current && current.fresh && Date.now() - current.at < STALE_MS) return Promise.resolve(current);
   if (!force && loading.has(key)) return loading.get(key);
   const gen = (generations.get(key) || 0) + 1;
   generations.set(key, gen);
-  const request = post("/api/feed", { tab, source })
+  const request = post("/api/feed", q ? { tab, source, q } : { tab, source })
     .then(({ items = [], more }) => {
       if (generations.get(key) !== gen) return feeds.get(key);
       const previous = feeds.get(key);
       const last = items.at(-1);
-      const older = more !== undefined && previous && last ? previous.items.filter((item) => item.published < last.published || (item.published === last.published && item.id < last.id)) : [];
+      const older = !reset && !q && more !== undefined && previous && last ? previous.items.filter((item) => item.published < last.published || (item.published === last.published && item.id < last.id)) : [];
       const next = { items: [...items, ...older], at: Date.now(), fresh: true, more: older.length ? previous.more !== false : Boolean(more), stored: items.length };
       const recovered = failed.delete(key);
       feeds.set(key, next);
-      writeJson(`news.feed.${key}`, { items, at: next.at, more: Boolean(more) });
+      if (!q) writeJson(`news.feed.${key}`, { items, at: next.at, more: Boolean(more) });
       if (recovered || !previous || JSON.stringify(previous.items) !== JSON.stringify(next.items)) changed();
       return next;
     })
@@ -137,13 +140,13 @@ export function loadFeed(tab, source = null, force = false) {
   return request;
 }
 
-export function loadMore(tab, source = null) {
-  const key = feedKey(tab, source);
-  const current = feed(tab, source);
+export function loadMore(tab, source = null, q = "") {
+  const key = feedKey(tab, source, q);
+  const current = feed(tab, source, q);
   const last = current && current.items.at(-1);
-  if (!last || current.more === false || extending.has(key) || loading.has(key)) return;
+  if (!last || current.more === false || extending.has(key) || loading.has(key)) return null;
   const gen = generations.get(key) || 0;
-  const request = post("/api/feed", { tab, source, before: { at: last.published, id: last.id } })
+  const request = post("/api/feed", q ? { tab, source, q, before: { at: last.published, id: last.id } } : { tab, source, before: { at: last.published, id: last.id } })
     .then(({ items = [], more = false }) => {
       if ((generations.get(key) || 0) !== gen) return;
       const latest = feeds.get(key) || current;
@@ -154,6 +157,7 @@ export function loadMore(tab, source = null) {
     .catch(() => {})
     .finally(() => extending.delete(key));
   extending.set(key, request);
+  return request;
 }
 
 function warmForYou() {
@@ -181,7 +185,7 @@ export async function renameTopic(id, name) {
 
 export async function deleteTopic(id) {
   setState(await post("/api/topics", { action: "delete", id }));
-  await loadFeed("foryou", null, true).catch(() => {});
+  await loadFeed("foryou", null, true, "", true).catch(() => {});
 }
 
 export async function addSource(url) {
@@ -210,7 +214,18 @@ export async function renameSource(id, title) {
 
 export async function deleteSource(id) {
   setState(await post("/api/sources", { action: "delete", id }));
-  await Promise.all([loadFeed("sources", null, true).catch(() => {}), loadFeed("foryou", null, true).catch(() => {})]);
+  feeds.delete(`sources:${id}`);
+  writeLocal(`news.feed.sources:${id}`, null);
+  for (const key of [...feeds.keys()]) {
+    if (key.includes("?")) feeds.delete(key);
+  }
+  await Promise.all([loadFeed("sources", null, true, "", true).catch(() => {}), loadFeed("foryou", null, true, "", true).catch(() => {})]);
+}
+
+export async function muteSource(id, muted) {
+  setState(await post("/api/sources", { action: muted ? "mute" : "unmute", id }));
+  if (!muted) warmForYou();
+  await loadFeed("foryou", null, true, "", true).catch(() => {});
 }
 
 export async function orderSources(ids) {
@@ -223,7 +238,7 @@ function patch(update) {
   for (const [key, current] of feeds) {
     const items = update(current.items.map((item) => ({ ...item })), key).filter(Boolean);
     feeds.set(key, { ...current, items });
-    writeJson(`news.feed.${key}`, { items: items.slice(0, current.stored ?? items.length), at: current.at, more: Boolean(current.more) });
+    if (!key.includes("?")) writeJson(`news.feed.${key}`, { items: items.slice(0, current.stored ?? items.length), at: current.at, more: Boolean(current.more) });
   }
   changed();
 }

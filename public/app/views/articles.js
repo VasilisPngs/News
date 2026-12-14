@@ -6,6 +6,14 @@ const PICTURE_LIMIT = 300;
 const pictures = new Map();
 const broken = new Set();
 
+export const clearBrokenPictures = () => broken.clear();
+
+function markBroken(src) {
+  if (navigator.onLine === false) return;
+  if (broken.size >= PICTURE_LIMIT) broken.delete(broken.values().next().value);
+  broken.add(src);
+}
+
 function keep(key, node) {
   pictures.delete(key);
   pictures.set(key, node);
@@ -28,8 +36,7 @@ function picture(key, src, props, onFail) {
     onload: () => keep(key, node),
     onerror: () => {
       pictures.delete(key);
-      if (broken.size >= PICTURE_LIMIT) broken.delete(broken.values().next().value);
-      broken.add(src);
+      markBroken(src);
       node.remove();
       if (onFail) onFail();
     }
@@ -38,8 +45,21 @@ function picture(key, src, props, onFail) {
 }
 
 function sourceIcon(article) {
-  if (!article.icon) return null;
-  return picture(`icon:${article.id}`, article.icon, { class: "source-icon", width: 16, height: 16 });
+  if (!article.icon || broken.has(article.icon)) return null;
+  const node = el("img", {
+    src: article.icon,
+    alt: "",
+    decoding: "async",
+    referrerPolicy: "no-referrer",
+    class: "source-icon",
+    width: 16,
+    height: 16,
+    onerror: () => {
+      markBroken(article.icon);
+      node.remove();
+    }
+  });
+  return node;
 }
 
 function source(article) {

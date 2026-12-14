@@ -430,6 +430,9 @@ input:focus-visible {
   position: sticky;
   top: var(--topbar);
   z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   --bar: var(--md-surface);
   margin: -8px calc(-1 * var(--margin)) -16px;
   padding: 8px var(--margin) 16px;
@@ -437,6 +440,65 @@ input:focus-visible {
   box-shadow: 0 0 0 100vmax var(--bar);
   clip-path: inset(0 -100vmax);
   transition: background-color var(--md-default-effects), box-shadow var(--md-default-effects);
+}
+
+.feed-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.feed-groups:has(> .empty.page) {
+  flex: 1 0 auto;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  padding: 0 4px 0 16px;
+  border-radius: 28px;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+}
+
+.search-bar:has(input:focus-visible) {
+  outline: 3px solid var(--md-secondary);
+  outline-offset: 2px;
+}
+
+.search-bar > .icon {
+  margin-inline-end: 12px;
+  color: var(--md-on-surface);
+}
+
+.search-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--md-on-surface);
+  outline: none;
+}
+
+.search-bar input::placeholder {
+  color: var(--md-on-surface-variant);
+}
+
+.search-bar input::-webkit-search-decoration,
+.search-bar input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.search-bar .icon-btn {
+  visibility: hidden;
+}
+
+.search-bar.filled .icon-btn {
+  visibility: visible;
 }
 
 @media (min-width: 984px) {
@@ -500,6 +562,7 @@ label.list-item {
   color: var(--md-on-surface);
 }
 
+.list-item > .icon:first-child,
 .list-item > .icon:nth-last-child(1 of :not(.ripple)) {
   color: var(--md-on-surface-variant);
 }
@@ -595,8 +658,10 @@ label.list-item {
   padding: 0;
   border: 0;
   background: none;
+  color: inherit;
   font: inherit;
   text-align: start;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -1707,6 +1772,7 @@ html.locked {
 
 @media (forced-colors: active) {
   .list-item,
+  .search-bar,
   .dialog,
   .menu,
   .snackbar,

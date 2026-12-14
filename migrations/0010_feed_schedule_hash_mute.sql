@@ -1,0 +1,4 @@
+ALTER TABLE feeds ADD COLUMN next_fetch_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE feeds ADD COLUMN content_hash TEXT;
+CREATE INDEX IF NOT EXISTS feeds_due ON feeds (next_fetch_at);
+ALTER TABLE sources ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;

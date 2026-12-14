@@ -6,6 +6,7 @@ const ROUTES = [
   ["/saved", "saved", "/saved"],
   ["/settings", "settings", "/settings"],
   ["/settings/topics", "topics", "/settings"],
+  ["/settings/topics/:id", "topic", "/settings"],
   ["/settings/following", "sourceList", "/settings"]
 ].map(([pathname, name, tab]) => ({ pattern: new URLPattern({ pathname }), name, tab }));
 

@@ -2,10 +2,11 @@ import { startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnack
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
 import { appState, storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
-import { renderForYou } from "./views/foryou.js";
-import { renderSources } from "./views/sources.js";
-import { renderSaved } from "./views/saved.js";
-import { renderSettings, renderTopics, renderSourceList } from "./views/settings.js";
+import { renderForYou, stopForYou } from "./views/foryou.js";
+import { renderSources, stopSources } from "./views/sources.js";
+import { renderSaved, stopSaved } from "./views/saved.js";
+import { renderSettings, renderTopics, renderTopic, renderSourceList } from "./views/settings.js";
+import { clearBrokenPictures } from "./views/articles.js";
 import { t } from "./i18n.js";
 import { applyTheme } from "./theme.js";
 import { loadPush } from "./push.js";
@@ -24,10 +25,11 @@ const VIEWS = {
   saved: renderSaved,
   settings: renderSettings,
   topics: renderTopics,
+  topic: renderTopic,
   sourceList: renderSourceList
 };
 
-const DEPTH = { topics: 1, sourceList: 1 };
+const DEPTH = { topics: 1, sourceList: 1, topic: 2 };
 
 const TAB_LABELS = { foryou: "tabForYou", sources: "tabSources", saved: "tabSaved", settings: "tabSettings" };
 
@@ -48,7 +50,7 @@ function isEditing() {
 
 function render(force = false) {
   const route = currentRoute();
-  const key = route.name;
+  const key = route.params.id ? `${route.name}:${route.params.id}` : route.name;
   if (!force && (isEditing() || pressing)) {
     deferredRender = true;
     if (key !== lastRouteKey && isEditing()) document.activeElement.blur();
@@ -66,11 +68,14 @@ function render(force = false) {
     if (label) label.textContent = t(TAB_LABELS[tab.dataset.route]);
   }
   const changed = key !== lastRouteKey;
-  const from = DEPTH[lastRouteKey] || 0;
+  const from = DEPTH[lastRouteKey.split(":")[0]] || 0;
   const to = DEPTH[route.name] || 0;
   const lateral = from !== to ? (to > from ? "push" : "pop") : null;
   const direction = animate && changed && lastTab ? (route.tab === lastTab ? lateral : "tab") : null;
   if (changed) {
+    stopForYou();
+    stopSources();
+    stopSaved();
     closeDialogs();
     positions.set(lastRouteKey, scrollY);
   }
@@ -89,7 +94,10 @@ function render(force = false) {
     if (changed) draw();
     else keepFocus(app, draw);
     const pullable = (route.name === "foryou" && appState().topics.length > 0) || (route.name === "sources" && appState().sources.length > 0);
-    setPull(pullable ? route.name : null, () => pullRefresh(route.name, readLocal("news.source")));
+    setPull(pullable ? route.name : null, () => {
+      clearBrokenPictures();
+      return pullRefresh(route.name, readLocal("news.source"));
+    });
     if (changed) {
       lastRouteKey = key;
       lastTab = route.tab;
@@ -225,6 +233,11 @@ function boot() {
   addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") startDwell();
     else finishDwell();
+    refreshVisible();
+  });
+  addEventListener("online", () => {
+    clearBrokenPictures();
+    refreshedAt = 0;
     refreshVisible();
   });
   finishDwell();
