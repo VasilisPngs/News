@@ -160,17 +160,27 @@ export function loadMore(tab, source = null, q = "") {
   return request;
 }
 
+let forYouWarmers = [];
+let sourceWarmers = [];
+
+function scheduleWarm(list, delays, work) {
+  list.forEach(clearTimeout);
+  return delays.map((delay) =>
+    setTimeout(() => {
+      if (document.visibilityState === "visible") work();
+    }, delay)
+  );
+}
+
 function warmForYou() {
-  for (const delay of POOL_DELAYS) setTimeout(() => loadFeed("foryou", null, true).catch(() => {}), delay);
+  forYouWarmers = scheduleWarm(forYouWarmers, POOL_DELAYS, () => loadFeed("foryou", null, true).catch(() => {}));
 }
 
 function warmSources(source) {
-  for (const delay of WARM_DELAYS) {
-    setTimeout(() => {
-      loadFeed("sources", null, true).catch(() => {});
-      if (source) loadFeed("sources", source, true).catch(() => {});
-    }, delay);
-  }
+  sourceWarmers = scheduleWarm(sourceWarmers, WARM_DELAYS, () => {
+    loadFeed("sources", null, true).catch(() => {});
+    if (source) loadFeed("sources", source, true).catch(() => {});
+  });
 }
 
 export async function addTopic(name) {
@@ -254,6 +264,9 @@ export const markSeen = (ids) => beacon({ ids }, "/api/seen");
 
 export async function pullRefresh(tab, source) {
   await post("/api/refresh", { tab }, SLOW_TIMEOUT_MS).catch(() => {});
+  for (const key of [...feeds.keys()]) {
+    if (key.includes("?")) feeds.delete(key);
+  }
   await Promise.all([loadFeed(tab, null, true).catch(() => {}), tab === "sources" && source ? loadFeed(tab, source, true).catch(() => {}) : null]);
 }
 
@@ -299,7 +312,7 @@ export async function articleAction(article, action) {
   } catch (error) {
     for (const [key, previous] of snapshot) {
       feeds.set(key, previous);
-      writeJson(`news.feed.${key}`, { items: previous.items.slice(0, previous.stored ?? previous.items.length), at: previous.at, more: Boolean(previous.more) });
+      if (!key.includes("?")) writeJson(`news.feed.${key}`, { items: previous.items.slice(0, previous.stored ?? previous.items.length), at: previous.at, more: Boolean(previous.more) });
     }
     if (action === "save" || action === "unsave") changed();
     throw error;

@@ -172,10 +172,8 @@ export function renderTopic(container, params) {
       const toggle = switchInput(!source.muted, async (next) => {
         toggle.disabled = true;
         const ok = await attempt(() => muteSource(source.id, !next));
-        if (!ok) {
-          toggle.checked = !next;
-          toggle.disabled = false;
-        }
+        if (!ok) toggle.checked = !next;
+        toggle.disabled = false;
       });
       return el("label", { class: "list-item", "data-key": source.id }, [lines(source.title, host(source.site)), toggle]);
     })

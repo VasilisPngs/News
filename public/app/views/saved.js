@@ -68,6 +68,10 @@ export function renderSaved(container) {
         paintResults();
       },
       onkeydown: (event) => {
+        if (event.key === "Enter") {
+          input.blur();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         if (input.value) {

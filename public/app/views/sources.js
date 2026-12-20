@@ -134,9 +134,21 @@ export function renderSources(container) {
         searchQuery = input.value.trim();
         searchBar.classList.toggle("filled", Boolean(input.value));
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => runSearch(Boolean(searchQuery)), searchQuery ? SEARCH_DELAY_MS : 0);
+        searchTimer = setTimeout(() => {
+          searchTimer = 0;
+          runSearch(Boolean(searchQuery));
+        }, searchQuery ? SEARCH_DELAY_MS : 0);
       },
       onkeydown: (event) => {
+        if (event.key === "Enter") {
+          if (searchTimer) {
+            clearTimeout(searchTimer);
+            searchTimer = 0;
+            runSearch(Boolean(searchQuery));
+          }
+          input.blur();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         if (input.value) {
@@ -144,6 +156,7 @@ export function renderSources(container) {
           searchQuery = "";
           searchBar.classList.remove("filled");
           clearTimeout(searchTimer);
+          searchTimer = 0;
           runSearch(false);
         } else {
           toggleSearch();

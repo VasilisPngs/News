@@ -848,7 +848,9 @@ async function posters(env, preloaded = null) {
 
 async function icons(env) {
   const rows = (await env.DB.prepare("SELECT id, site FROM sources WHERE icon IS NULL LIMIT 2").all()).results;
-  for (const row of rows) await env.DB.prepare("UPDATE sources SET icon = ?2 WHERE id = ?1").bind(row.id, await siteIcon(row.site)).run();
+  if (rows.length === 0) return 0;
+  const found = await Promise.all(rows.map((row) => siteIcon(row.site)));
+  await env.DB.batch(rows.map((row, index) => env.DB.prepare("UPDATE sources SET icon = ?2 WHERE id = ?1").bind(row.id, found[index])));
   return rows.length;
 }
 
@@ -1015,16 +1017,19 @@ async function notify(env, now, touched) {
     .all();
   if (covered.results.length === 0) return null;
   const bar = await threshold(env, now);
-  let best = null;
-  for (const { story } of covered.results) {
-    const lead = await env.DB.prepare(
-      "SELECT a.id, a.title, COALESCE(s.title, a.source) AS source, a.affinity, a.published_at FROM articles a LEFT JOIN sources s ON s.id = a.owner WHERE a.story = ?1 AND a.vector IS NOT NULL ORDER BY a.affinity DESC LIMIT 1"
+  const leads = await env.DB.batch(
+    covered.results.map(({ story }) =>
+      env.DB.prepare(
+        "SELECT a.id, a.title, COALESCE(s.title, a.source) AS source, a.affinity, a.published_at FROM articles a LEFT JOIN sources s ON s.id = a.owner WHERE a.story = ?1 AND a.vector IS NOT NULL ORDER BY a.affinity DESC LIMIT 1"
+      ).bind(story)
     )
-      .bind(story)
-      .first();
-    if (!lead || lead.affinity <= 0 || lead.affinity < bar || now - lead.published_at > NOTIFY_FRESH_MS) continue;
+  );
+  let best = null;
+  covered.results.forEach(({ story }, index) => {
+    const lead = leads[index].results[0];
+    if (!lead || lead.affinity <= 0 || lead.affinity < bar || now - lead.published_at > NOTIFY_FRESH_MS) return;
     if (!best || lead.affinity > best.lead.affinity) best = { story, lead };
-  }
+  });
   if (!best) return null;
   const [jwk, origin] = await Promise.all([vapidKey(env), getMeta(env, "origin")]);
   if (!origin) return null;

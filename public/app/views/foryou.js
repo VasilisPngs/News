@@ -76,7 +76,26 @@ function categoryButtons() {
   return el(
     "div",
     { class: "chips wrap" },
-    CATEGORIES.map((name) => el("button", { class: "btn outlined xs", type: "button", onclick: () => addTopic(name).catch(() => snackbar(t("actionFailed"))) }, [icon("add"), name]))
+    CATEGORIES.map((name) =>
+      el(
+        "button",
+        {
+          class: "btn outlined xs",
+          type: "button",
+          onclick: async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              await addTopic(name);
+            } catch {
+              button.disabled = false;
+              snackbar(t("actionFailed"));
+            }
+          }
+        },
+        [icon("add"), name]
+      )
+    )
   );
 }
 
