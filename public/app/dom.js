@@ -226,6 +226,10 @@ export function loadingIndicator({ contained = false, progress = null } = {}) {
     node.progress(progress);
     return node;
   }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    morph(path, INDETERMINATE[0], 0, 0);
+    return node;
+  }
   let started = 0;
   const draw = (now) => {
     if (!node.isConnected && started) return;
