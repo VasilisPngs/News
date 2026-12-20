@@ -29,10 +29,7 @@ async function newSource() {
   snackbar(t("sourceSearching"));
   try {
     const added = await addSource(url);
-    if (added) {
-      writeLocal(SOURCE_KEY, null);
-      snackbar(t("sourceAdded"));
-    }
+    if (added) snackbar(t("sourceAdded"));
   } catch (error) {
     snackbar(error.code === "no_feed" ? t("noFeed") : t("actionFailed"));
   }

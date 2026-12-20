@@ -565,8 +565,7 @@ label.list-item {
   color: var(--md-on-surface);
 }
 
-.list-item > .icon:first-child,
-.list-item > .icon:nth-last-child(1 of :not(.ripple)) {
+.list-item > .icon:first-child {
   color: var(--md-on-surface-variant);
 }
 
@@ -612,10 +611,6 @@ label.list-item {
   border-radius: 16px;
 }
 
-.swipe > .list-item {
-  border-radius: inherit;
-}
-
 .list-item:has(> .switch) {
   padding-block: 12px;
 }
@@ -623,15 +618,6 @@ label.list-item {
 .list-item:not(.article):has(.supporting) {
   min-height: 72px;
   padding-block: 12px;
-}
-
-.list-item:not(.article):has(.supporting ~ .supporting) {
-  min-height: 88px;
-  align-items: flex-start;
-}
-
-.list-item:not(.article):has(.supporting ~ .supporting) > .icon-btn {
-  margin-top: -12px;
 }
 
 .grow {
@@ -819,6 +805,7 @@ label.list-item {
 }
 
 .swipe > .list-item {
+  border-radius: inherit;
   transition: transform var(--md-default-spatial);
 }
 
@@ -1660,7 +1647,6 @@ html.locked {
   border-radius: 8px;
   background: var(--md-surface-container-low);
   overflow: hidden;
-  transition: border-radius var(--md-fast-spatial);
 }
 
 .menu-section:first-child {
@@ -1671,12 +1657,6 @@ html.locked {
 .menu-section:last-child {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
-}
-
-@media (hover: hover) {
-  .menu:has(.menu-section:hover) .menu-section:not(:hover) {
-    border-radius: 8px;
-  }
 }
 
 .menu-item {
@@ -1757,7 +1737,6 @@ html.locked {
   .dialog,
   .dialog::backdrop,
   .menu,
-  .menu-section,
   .snackbar,
   .tooltip,
   .nav-indicator::before,

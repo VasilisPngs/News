@@ -22,7 +22,6 @@ function database() {
   });
   let queue = Promise.resolve();
   return {
-    sqlite: db,
     prepare: (sql) => statement(sql),
     batch: (statements) => {
       const run = queue.then(async () => {
@@ -70,9 +69,9 @@ export function network(routes) {
   return calls;
 }
 
-export async function api(worker, env, path, body, { host = "localhost", method = "POST", headers = {} } = {}) {
+export async function api(worker, env, path, body, { host = "localhost", headers = {} } = {}) {
   const ctx = context();
-  const init = { method, headers: { "content-type": "application/json", ...headers } };
+  const init = { method: "POST", headers: { "content-type": "application/json", ...headers } };
   if (body !== undefined) init.body = JSON.stringify(body);
   const response = await worker.fetch(new Request(`https://${host}${path}`, init), env, ctx);
   await ctx.settle();

@@ -4,7 +4,6 @@ import { goBack } from "../router.js";
 import { themeMode, themeModes, setTheme } from "../theme.js";
 import { pushSupported, pushEnabled, enablePush, disablePush } from "../push.js";
 import { appState, addTopic, renameTopic, deleteTopic, addSource, renameSource, deleteSource, muteSource, orderSources } from "../store.js";
-import { writeLocal } from "../storage.js";
 
 const barLead = document.getElementById("bar-lead");
 const barActions = document.getElementById("bar-actions");
@@ -191,10 +190,7 @@ export function renderSourceList(container) {
     snackbar(t("sourceSearching"));
     try {
       const added = await addSource(url);
-      if (added) {
-        writeLocal("news.source", null);
-        snackbar(t("sourceAdded"));
-      }
+      if (added) snackbar(t("sourceAdded"));
     } catch (error) {
       snackbar(error.code === "no_feed" ? t("noFeed") : t("actionFailed"));
     }
