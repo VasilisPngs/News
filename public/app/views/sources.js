@@ -69,10 +69,10 @@ export function renderSources(container) {
       searchQuery = "";
     }
     navigate("/following");
-    if (searchOpen) requestAnimationFrame(() => container.querySelector(".search-bar input")?.focus());
+    if (searchOpen) container.querySelector(".search-bar input")?.focus();
   };
   barActions.append(
-    iconButton("search", t("search"), toggleSearch, { class: searchOpen ? "icon-btn selected" : "icon-btn", ariaPressed: String(searchOpen) }),
+    iconButton(searchOpen ? "close" : "search", t(searchOpen ? "close" : "search"), toggleSearch),
     iconButton("refresh", t("refresh"), refreshNow),
     iconButton("add", t("newSource"), newSource)
   );
@@ -147,22 +147,28 @@ export function renderSources(container) {
           runSearch(false);
         } else {
           toggleSearch();
+          barActions.querySelector("button")?.focus();
         }
       }
     });
-    const clear = iconButton("close", t("clearSearch"), () => {
-      input.value = "";
-      searchQuery = "";
-      searchBar.classList.remove("filled");
-      clearTimeout(searchTimer);
-      runSearch(false);
-      input.focus();
-    });
-    const searchBar = el("div", { class: searchQuery ? "search-bar filled" : "search-bar" }, [icon("search"), input, clear]);
+    const clear = iconButton(
+      "close",
+      t("clearSearch"),
+      () => {
+        input.value = "";
+        searchQuery = "";
+        searchBar.classList.remove("filled");
+        clearTimeout(searchTimer);
+        runSearch(false);
+        if (document.activeElement === clear) input.focus();
+      },
+      { onpointerdown: (event) => event.preventDefault() }
+    );
+    const searchBar = el("label", { class: searchQuery ? "search-bar filled" : "search-bar" }, [icon("search"), input, clear]);
     barNodes.push(searchBar);
   }
   if (sources.length > 1) barNodes.push(sourceChips(sources, active));
-  if (barNodes.length) container.append(el("div", { class: "list-bar" }, barNodes));
+  if (barNodes.length) container.append(el(searchOpen ? "search" : "div", { class: "list-bar" }, barNodes));
   container.append(results);
   runSearch(false);
 }

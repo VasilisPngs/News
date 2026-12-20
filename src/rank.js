@@ -6,7 +6,7 @@ const STOP = new Set(
     .map((word) => fold(word))
 );
 
-export function fold(word) {
+function fold(word) {
   return word.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ς/g, "σ");
 }
 

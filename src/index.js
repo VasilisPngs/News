@@ -1,6 +1,6 @@
 import { checkAccess } from "./access.js";
 import { parseFeed, download, discover, looksLikeFeed, siteIcon, pageImage, normalizeSite } from "./feeds.js";
-import { quantize, encodeVector, decodeVector, encodeProfile, decodeProfile, learn, affinity, tokens, grouper, fold, invLength } from "./rank.js";
+import { quantize, encodeVector, decodeVector, encodeProfile, decodeProfile, learn, affinity, tokens, grouper, invLength } from "./rank.js";
 import { createKey, publicKey, pushEndpoint, keyLength, sendPush } from "./push.js";
 
 const EMBED_MODEL = "@cf/google/embeddinggemma-2";
@@ -53,10 +53,35 @@ const READ_SECONDS = 60;
 const THUMBNAIL = 288;
 const PICTURE = /^\/api\/image\/([0-9a-f]{32})$/;
 const ARTICLE_OPEN = /^\/api\/open\/([0-9a-f]{32})$/;
+const BOOKMARK_COOKIE = "d1_bookmark";
+const BOOKMARK_MAX_AGE = 60;
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-const readDb = (env) => (env.DB.withSession ? env.DB.withSession("first-unconstrained") : env.DB);
+const sessionRoot = new WeakMap();
+
+function readBookmark(request) {
+  const header = request.headers.get("cookie") || "";
+  const match = header.match(/(?:^|;\s*)d1_bookmark=([0-9a-zA-Z_-]{8,128})(?:;|$)/);
+  return match ? match[1] : null;
+}
+
+function openSession(env, constraint) {
+  if (typeof env.DB?.withSession !== "function") return env;
+  const session = env.DB.withSession(constraint);
+  sessionRoot.set(session, env.DB);
+  return { ...env, DB: session };
+}
+
+function withBookmark(response, db) {
+  const bookmark = typeof db?.getBookmark === "function" ? db.getBookmark() : null;
+  if (!bookmark) return response;
+  const out = new Response(response.body, response);
+  out.headers.append("set-cookie", `${BOOKMARK_COOKIE}=${bookmark}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${BOOKMARK_MAX_AGE}`);
+  return out;
+}
+
+const primaryEnv = (env) => (sessionRoot.has(env.DB) ? { ...env, DB: sessionRoot.get(env.DB) } : env);
 
 const readJson = async (request) => (await request.json().catch(() => null)) || {};
 
@@ -116,13 +141,12 @@ async function vapidKey(env) {
   return JSON.parse(await getMeta(env, "vapid"));
 }
 
-async function state(env, primary = false) {
-  const db = primary ? env.DB : readDb(env);
-  const [topics, sources, discovered, vapid] = await db.batch([
-    db.prepare("SELECT id, name FROM topics ORDER BY position, created_at"),
-    db.prepare("SELECT s.id, s.title, s.site, COALESCE((SELECT MAX(f.failures) FROM feeds f WHERE f.owner = s.id), 0) AS failures FROM sources s WHERE s.hidden = 0 ORDER BY s.position, s.created_at"),
-    db.prepare("SELECT id, title, site, topic, muted FROM sources WHERE hidden = 1 ORDER BY muted, created_at"),
-    metaQuery(db, "vapid")
+async function state(env) {
+  const [topics, sources, discovered, vapid] = await env.DB.batch([
+    env.DB.prepare("SELECT id, name FROM topics ORDER BY position, created_at"),
+    env.DB.prepare("SELECT s.id, s.title, s.site, COALESCE((SELECT MAX(f.failures) FROM feeds f WHERE f.owner = s.id), 0) AS failures FROM sources s WHERE s.hidden = 0 ORDER BY s.position, s.created_at"),
+    env.DB.prepare("SELECT id, title, site, topic, muted FROM sources WHERE hidden = 1 ORDER BY muted, created_at"),
+    metaQuery(env.DB, "vapid")
   ]);
   const stored = vapid.results[0]?.value;
   const key = stored ? JSON.parse(stored) : await vapidKey(env);
@@ -293,11 +317,12 @@ async function seed(env, id) {
 
 async function topicsRoute(request, env, ctx) {
   const body = await readJson(request);
+  const bg = primaryEnv(env);
   if (body.action === "delete") {
     const id = String(body.id || "");
     await env.DB.batch([...unpool(env, id), env.DB.prepare("DELETE FROM topics WHERE id = ?1").bind(id)]);
-    background(ctx, rescore(env, Date.now()), "/topics");
-    return json(await state(env, true));
+    background(ctx, rescore(bg, Date.now()), "/topics");
+    return json(await state(env));
   }
   if (body.action !== "add" && body.action !== "rename") return json({ error: "invalid_action" }, 400);
   const name = cleanName(body.name);
@@ -313,12 +338,13 @@ async function topicsRoute(request, env, ctx) {
       ? [env.DB.prepare("INSERT INTO topics (id, name, vector, position, created_at) VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position) + 1, 0) FROM topics), ?4)").bind(id, name, encoded, Date.now())]
       : [...unpool(env, id), env.DB.prepare("UPDATE topics SET name = ?2, vector = ?3, pooled_at = NULL WHERE id = ?1").bind(id, name, encoded)]
   );
-  background(ctx, seed(env, id), "/topics");
-  return json(await state(env, true));
+  background(ctx, seed(bg, id), "/topics");
+  return json(await state(env));
 }
 
 async function sourcesRoute(request, env, ctx) {
   const body = await readJson(request);
+  const bg = primaryEnv(env);
   const id = String(body.id || "");
   if (body.action === "delete") {
     await env.DB.batch([
@@ -326,7 +352,7 @@ async function sourcesRoute(request, env, ctx) {
       env.DB.prepare("DELETE FROM feeds WHERE owner = ?1").bind(id),
       env.DB.prepare("DELETE FROM articles WHERE owner = ?1 AND +saved_at IS NULL").bind(id)
     ]);
-    return json(await state(env, true));
+    return json(await state(env));
   }
   if (body.action === "mute") {
     const row = await env.DB.prepare("SELECT id, topic FROM sources WHERE id = ?1 AND hidden = 1").bind(id).first();
@@ -338,7 +364,7 @@ async function sourcesRoute(request, env, ctx) {
       ]);
       if (row.topic) await reopen(env, row.topic);
     }
-    return json(await state(env, true));
+    return json(await state(env));
   }
   if (body.action === "unmute") {
     const row = await env.DB.prepare("SELECT id FROM sources WHERE id = ?1 AND hidden = 1").bind(id).first();
@@ -349,22 +375,22 @@ async function sourcesRoute(request, env, ctx) {
       ]);
       background(
         ctx,
-        refresh(env, Date.now(), { owner: id }).then(() => posters(env)),
+        refresh(bg, Date.now(), { owner: id }).then(() => posters(bg)),
         "/sources"
       );
     }
-    return json(await state(env, true));
+    return json(await state(env));
   }
   if (body.action === "rename") {
     const title = cleanName(body.title);
     if (!title) return json({ error: "invalid_name" }, 400);
     await env.DB.prepare("UPDATE sources SET title = ?2 WHERE id = ?1").bind(id, title).run();
-    return json(await state(env, true));
+    return json(await state(env));
   }
   if (body.action === "order") {
     const ids = Array.isArray(body.ids) ? body.ids.map(String).slice(0, 200) : [];
     if (ids.length) await env.DB.batch(ids.map((value, position) => env.DB.prepare("UPDATE sources SET position = ?2 WHERE id = ?1").bind(value, position)));
-    return json(await state(env, true));
+    return json(await state(env));
   }
   if (body.action !== "add") return json({ error: "invalid_action" }, 400);
   const found = await discover(body.url);
@@ -377,7 +403,7 @@ async function sourcesRoute(request, env, ctx) {
     ]);
     if (duplicate.topic) await reopen(env, duplicate.topic);
   }
-  if (duplicate) return json(await state(env, true));
+  if (duplicate) return json(await state(env));
   const created = crypto.randomUUID();
   const site = found.site || new URL(found.feed).origin;
   const title = cleanName(found.title) || new URL(site).hostname.replace(/^www\./, "");
@@ -395,11 +421,11 @@ async function sourcesRoute(request, env, ctx) {
   if (await env.DB.prepare("SELECT 1 AS hit FROM sources WHERE id = ?1").bind(created).first("hit")) {
     background(
       ctx,
-      refresh(env, Date.now(), { owner: created }).then(() => Promise.all([icons(env), posters(env)])),
+      refresh(bg, Date.now(), { owner: created }).then(() => Promise.all([icons(bg), posters(bg)])),
       "/sources"
     );
   }
-  return json(await state(env, true));
+  return json(await state(env));
 }
 
 const item = (row) => ({
@@ -453,11 +479,10 @@ function pick(rows, now) {
 }
 
 async function feedRoute(request, env) {
-  const db = readDb(env);
   const body = await readJson(request);
   const now = Date.now();
   if (body.tab === "saved") {
-    const rows = await db
+    const rows = await env.DB
       .prepare(
         "SELECT a.id, a.title, a.url, COALESCE(s.title, a.source) AS source, s.icon, a.published_at, a.opened_at, a.saved_at, a.image FROM articles a LEFT JOIN sources s ON s.id = a.owner WHERE a.saved_at IS NOT NULL ORDER BY a.saved_at DESC"
       )
@@ -471,29 +496,30 @@ async function feedRoute(request, env) {
     const clauses = [owner ? "a.owner = ?2 AND s.hidden = 0" : "a.owner IN (SELECT id FROM sources WHERE hidden = 0)"];
     const params = [SOURCES_LIMIT, ...(owner ? [owner] : [])];
     if (query) {
-      const words = fold(query)
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter((word) => word.length >= 3)
-        .map((word) => word.slice(0, 6))
-        .slice(0, 6);
-      const lowered = query.toLocaleLowerCase();
+      const words = tokens(query).slice(0, 6);
+      const lowered = query.toLocaleLowerCase("el-GR");
+      const variants = [...new Set([query, lowered, query.toLocaleUpperCase("el-GR"), query[0].toLocaleUpperCase("el-GR") + query.slice(1).toLocaleLowerCase("el-GR")])];
+      const titleMatch = variants.map((variant) => {
+        params.push(variant);
+        return `instr(a.title, ?${params.length}) > 0`;
+      });
+      params.push(lowered);
+      titleMatch.push(`instr(lower(a.title), ?${params.length}) > 0`);
       if (words.length > 0) {
         const tokenMatch = words.map((word) => {
           params.push(word);
           return `instr(a.tokens, ?${params.length}) > 0`;
         });
-        params.push(lowered);
-        clauses.push(`((${tokenMatch.join(" AND ")}) OR instr(lower(a.title), ?${params.length}) > 0)`);
+        clauses.push(`((${tokenMatch.join(" AND ")}) OR ${titleMatch.join(" OR ")})`);
       } else {
-        params.push(lowered, query);
-        clauses.push(`(instr(lower(a.title), ?${params.length - 1}) > 0 OR instr(a.title, ?${params.length}) > 0)`);
+        clauses.push(`(${titleMatch.join(" OR ")})`);
       }
     }
     if (before) {
       clauses.push(`(a.published_at, a.id) < (?${params.length + 1}, ?${params.length + 2})`);
       params.push(before.at, before.id);
     }
-    const rows = await db
+    const rows = await env.DB
       .prepare(
         `SELECT a.id, a.title, a.url, s.title AS source, s.icon, a.published_at, a.opened_at, a.saved_at, a.image FROM articles a JOIN sources s ON s.id = a.owner WHERE ${clauses.join(" AND ")} ORDER BY a.published_at DESC, a.id DESC LIMIT ?1`
       )
@@ -501,7 +527,7 @@ async function feedRoute(request, env) {
       .all();
     return json({ items: rows.results.map(item), more: rows.results.length === SOURCES_LIMIT });
   }
-  const stories = await db
+  const stories = await env.DB
     .prepare(
       `SELECT MAX(printf('%.17f|%d|%s|%s|%s', affinity + 1, published_at, id, owner, tokens)) AS pick, COUNT(DISTINCT owner) AS coverage, MAX(saved_at) AS saved, MAX(views) AS views
       FROM articles INDEXED BY articles_time
@@ -519,7 +545,7 @@ async function feedRoute(request, env) {
     .sort((a, b) => b.published_at - a.published_at);
   const picked = pick(rows, now);
   if (picked.length === 0) return json({ items: [] });
-  const leads = await db
+  const leads = await env.DB
     .prepare(`SELECT a.id, a.title, a.url, s.title AS source, s.icon, a.image FROM articles a JOIN sources s ON s.id = a.owner WHERE a.id IN (${slots(picked.length)})`)
     .bind(...picked.map((row) => row.id))
     .all();
@@ -542,7 +568,7 @@ async function articleRoute(request, env) {
   const vector = decodeVector(row.vector);
   if (vector && WEIGHTS[body.action] && !repeat) {
     const profile = learn(decodeProfile(await getMeta(env, "profile")), vector, WEIGHTS[body.action]);
-    statements.push(setMeta(env, "profile", encodeProfile(profile)));
+    statements.push(setMeta(env, "profile", encodeProfile(profile)), setMeta(env, "rescore", "1"));
   }
   await env.DB.batch(statements);
   return json({ ok: true });
@@ -555,7 +581,9 @@ async function dwellRoute(env, row, value) {
   const statements = [env.DB.prepare("UPDATE articles SET dwell = ?2 WHERE id = ?1 AND dwell IS NULL").bind(row.id, Math.min(seconds, 86400))];
   const weight = seconds < BOUNCE_SECONDS ? WEIGHTS.bounce : seconds >= READ_SECONDS ? WEIGHTS.read : 0;
   const vector = decodeVector(row.vector);
-  if (weight && vector) statements.push(setMeta(env, "profile", encodeProfile(learn(decodeProfile(await getMeta(env, "profile")), vector, weight))));
+  if (weight && vector) {
+    statements.push(setMeta(env, "profile", encodeProfile(learn(decodeProfile(await getMeta(env, "profile")), vector, weight))), setMeta(env, "rescore", "1"));
+  }
   await env.DB.batch(statements);
   return json({ ok: true });
 }
@@ -614,7 +642,7 @@ function noteResizeFail(host, now) {
 
 async function imageRoute(request, env) {
   const [, id] = new URL(request.url).pathname.match(PICTURE);
-  const source = await readDb(env).prepare("SELECT image FROM articles WHERE id = ?1").bind(id).first("image");
+  const source = await env.DB.prepare("SELECT image FROM articles WHERE id = ?1").bind(id).first("image");
   if (!source) return json({ error: "not_found" }, 404);
   const host = imageHost(source);
   const now = Date.now();
@@ -699,10 +727,12 @@ function parseInterests(topics, profile) {
 }
 
 const recentVectors = new WeakMap();
+const dbKey = (db) => sessionRoot.get(db) || db;
 
 function mergeRecent(env, now, rows, full) {
   const cutoff = now - WINDOW_MS;
-  const previous = full ? null : recentVectors.get(env.DB);
+  const key = dbKey(env.DB);
+  const previous = full ? null : recentVectors.get(key);
   const byId = new Map();
   if (previous) {
     for (const entry of previous.members) {
@@ -719,12 +749,12 @@ function mergeRecent(env, now, rows, full) {
   }
   const members = [...byId.values()].sort((a, b) => b.published - a.published).slice(0, STORY_SCAN);
   const entry = { loadedAt: full || !previous ? now : previous.loadedAt, lastSeen, members };
-  recentVectors.set(env.DB, entry);
+  recentVectors.set(key, entry);
   return entry;
 }
 
 async function enrich(env, now, list) {
-  const cached = recentVectors.get(env.DB);
+  const cached = recentVectors.get(dbKey(env.DB));
   const warm = Boolean(cached && now - cached.loadedAt < RECENT_CACHE_TTL_MS);
   const recentQuery = warm
     ? env.DB.prepare("SELECT id, story, vector, published_at, seen_at FROM articles WHERE saved_at IS NULL AND seen_at > ?1 AND vector IS NOT NULL ORDER BY seen_at DESC LIMIT ?2").bind(cached.lastSeen, STORY_SCAN)
@@ -755,7 +785,7 @@ async function ingest(env, now, additions) {
   const scored = await enrich(env, now, additions.map((entry) => ({ id: entry.id, title: entry.item.title, published: entry.item.published })));
   const touched = new Set();
   const statements = additions.map((entry, index) => {
-    const extra = scored ? scored[index] : { story: entry.id, words: "", vector: null, affinity: 0 };
+    const extra = scored ? scored[index] : { story: entry.id, words: tokens(entry.item.title).join(" "), vector: null, affinity: 0 };
     if (scored) touched.add(extra.story);
     return env.DB.prepare(
       "INSERT OR IGNORE INTO articles (id, owner, story, title, url, source, published_at, seen_at, tokens, vector, affinity, image) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
@@ -834,8 +864,10 @@ async function rescore(env, now) {
     const next = affinity(decodeVector(row.vector), taste.profile, taste.topics);
     if (Math.abs(next - row.affinity) > 1e-4) updates.push(env.DB.prepare("UPDATE articles SET affinity = ?2 WHERE id = ?1").bind(row.id, next));
   }
+  const count = updates.length;
+  updates.push(setMeta(env, "rescore", "0"));
   for (const batch of chunks(updates, 50)) await env.DB.batch(batch);
-  return updates.length;
+  return count;
 }
 
 function failure(url, page) {
@@ -921,9 +953,10 @@ async function refresh(env, now, { owner = null, hidden = null, pull = false } =
     }
   }
   const known = new Map();
-  for (const ids of chunks([...found.keys()], MAX_PARAMS)) {
-    const rows = await env.DB.prepare(`SELECT id, owner, image FROM articles WHERE id IN (${slots(ids.length)})`).bind(...ids).all();
-    for (const row of rows.results) known.set(row.id, row);
+  const idChunks = chunks([...found.keys()], MAX_PARAMS);
+  if (idChunks.length > 0) {
+    const batches = await env.DB.batch(idChunks.map((ids) => env.DB.prepare(`SELECT id, owner, image FROM articles WHERE id IN (${slots(ids.length)})`).bind(...ids)));
+    for (const rows of batches) for (const row of rows.results) known.set(row.id, row);
   }
   const additions = [...found.values()].filter((entry) => !known.has(entry.id));
   for (const entry of found.values()) {
@@ -1042,7 +1075,7 @@ async function openRoute(request, env, ctx) {
         const vector = decodeVector(row.vector);
         if (vector) {
           const profile = learn(decodeProfile(await getMeta(env, "profile")), vector, WEIGHTS.open);
-          statements.push(setMeta(env, "profile", encodeProfile(profile)));
+          statements.push(setMeta(env, "profile", encodeProfile(profile)), setMeta(env, "rescore", "1"));
         }
         await env.DB.batch(statements);
       })().catch(() => {})
@@ -1095,8 +1128,12 @@ export default {
     const access = await checkAccess(request, url, env);
     if (access === "unavailable") return json({ error: "access_unavailable" }, 503);
     if (access !== "ok") return json({ error: "forbidden" }, 403);
+    const readOnly = picture || url.pathname === "/api/state" || url.pathname === "/api/feed";
+    const mutating = !readOnly && !articleOpen && url.pathname !== "/api/report";
+    const scoped = readOnly ? openSession(env, readBookmark(request) || "first-unconstrained") : mutating ? openSession(env, "first-primary") : env;
     try {
-      return await route(request, env, ctx);
+      const response = await route(request, scoped, ctx);
+      return mutating ? withBookmark(response, scoped.DB) : response;
     } catch (error) {
       console.error(JSON.stringify({ api_failed: url.pathname, error: String(error && error.message).slice(0, 200) }));
       return json({ error: "request_failed" }, 500);
@@ -1115,12 +1152,13 @@ export default {
               "SELECT t.id, t.name, (SELECT COUNT(*) FROM sources s WHERE s.hidden = 1 AND s.muted = 0 AND s.topic = t.id) AS active, (SELECT COUNT(*) FROM candidates c WHERE c.topic = t.id) AS tried FROM topics t WHERE t.pooled_at IS NULL OR (t.pooled_at < ?1 AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.topic = t.id)) OR (t.pooled_at < ?2 AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.hidden = 1 AND s.muted = 0 AND s.topic = t.id)) ORDER BY t.created_at LIMIT 1"
             ).bind(now - POOL_RETRY_MS, now - STARVE_RETRY_MS)
           : env.DB.prepare("SELECT id, name FROM topics WHERE pooled_at IS NULL ORDER BY created_at LIMIT 1");
-        const [unembeddedTopics, unembeddedArticles, imagelessArticles, nextTopic, openCandidates] = await env.DB.batch([
+        const [unembeddedTopics, unembeddedArticles, imagelessArticles, nextTopic, openCandidates, rescoreRow] = await env.DB.batch([
           env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL"),
           env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH),
           env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN),
           topicQuery,
-          env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN)
+          env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN),
+          ...(hourly ? [metaQuery(env.DB, "rescore")] : [])
         ]);
         await backfill(env, now, { topics: unembeddedTopics.results, articles: unembeddedArticles.results });
         await posters(env, imagelessArticles.results);
@@ -1132,7 +1170,7 @@ export default {
         const pooled = await tryCandidates(env, now, null, suggested > 0 ? null : openCandidates.results);
         if (pooled.length || hourly) await icons(env);
         if (hourly) {
-          await rescore(env, now);
+          if (rescoreRow?.results[0]?.value === "1") await rescore(env, now);
           await prune(env, now);
         }
       })().catch((error) => logError({ kind: "cron", message: String(error && error.message ? error.message : error), stack: error && error.stack, route: "/cron" }))

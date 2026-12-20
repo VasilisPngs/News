@@ -16,6 +16,7 @@ const STRINGS = {
   namePlaceholder: "Όνομα",
   all: "Όλες",
   back: "Πίσω",
+  close: "Κλείσιμο",
   refresh: "Ανανέωση",
   loading: "Φόρτωση",
   deleteNamed: "Διαγραφή \"{name}\"",

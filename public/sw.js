@@ -33,7 +33,7 @@ self.addEventListener("install", (event) => {
   event.addRoutes([
     { condition: { urlPattern: "/api/*" }, source: "network" },
     { condition: { urlPattern: "/cdn-cgi/*" }, source: "network" },
-    { condition: { urlPattern: "/?" }, source: { cacheName: CACHE } },
+    { condition: { urlPattern: "/?" }, source: "cache" },
     { condition: { urlPattern: "/app/*" }, source: { cacheName: CACHE } },
     { condition: { urlPattern: "/fonts/*" }, source: { cacheName: CACHE } },
     { condition: { urlPattern: "/icons/icon.svg" }, source: { cacheName: CACHE } },

@@ -37,9 +37,9 @@ export function renderSaved(container) {
     searchOpen = !searchOpen;
     if (!searchOpen) searchQuery = "";
     navigate("/saved");
-    if (searchOpen) requestAnimationFrame(() => container.querySelector(".search-bar input")?.focus());
+    if (searchOpen) container.querySelector(".search-bar input")?.focus();
   };
-  barActions.append(iconButton("search", t("search"), toggleSearch, { class: searchOpen ? "icon-btn selected" : "icon-btn", ariaPressed: String(searchOpen) }));
+  barActions.append(iconButton(searchOpen ? "close" : "search", t(searchOpen ? "close" : "search"), toggleSearch));
   const results = el("div", { class: "feed-groups" });
   const paintResults = () => {
     const terms = fold(searchQuery).split(/\s+/).filter(Boolean);
@@ -77,18 +77,24 @@ export function renderSaved(container) {
           paintResults();
         } else {
           toggleSearch();
+          barActions.querySelector("button")?.focus();
         }
       }
     });
-    const clear = iconButton("close", t("clearSearch"), () => {
-      input.value = "";
-      searchQuery = "";
-      searchBar.classList.remove("filled");
-      paintResults();
-      input.focus();
-    });
-    const searchBar = el("div", { class: searchQuery ? "search-bar filled" : "search-bar" }, [icon("search"), input, clear]);
-    container.append(el("div", { class: "list-bar" }, searchBar));
+    const clear = iconButton(
+      "close",
+      t("clearSearch"),
+      () => {
+        input.value = "";
+        searchQuery = "";
+        searchBar.classList.remove("filled");
+        paintResults();
+        if (document.activeElement === clear) input.focus();
+      },
+      { onpointerdown: (event) => event.preventDefault() }
+    );
+    const searchBar = el("label", { class: searchQuery ? "search-bar filled" : "search-bar" }, [icon("search"), input, clear]);
+    container.append(el("search", { class: "list-bar" }, searchBar));
   }
   container.append(results);
   paintResults();

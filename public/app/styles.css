@@ -89,8 +89,8 @@
   }
 }
 
-:root:has(> head > meta[name="color-scheme"][content="light"]) {
-  color-scheme: light;
+:root:has(> head > meta[name="color-scheme"][content="light only"]) {
+  color-scheme: light only;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -160,12 +160,10 @@ form {
 
 @media (pointer: coarse) {
   body {
-    -webkit-user-select: none;
     user-select: none;
   }
 
   input {
-    -webkit-user-select: text;
     user-select: text;
   }
 }
@@ -461,6 +459,11 @@ input:focus-visible {
   border-radius: 28px;
   background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
+  transition: background-color var(--md-default-effects);
+}
+
+.list-bar.stuck .search-bar {
+  background: var(--md-surface-container-highest);
 }
 
 .search-bar:has(input:focus-visible) {
@@ -654,8 +657,13 @@ label.list-item {
 }
 
 .manage .grow {
-  display: block;
-  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 48px;
+  margin-block: -4px;
+  padding: 4px 0;
   border: 0;
   background: none;
   color: inherit;
@@ -663,6 +671,11 @@ label.list-item {
   text-align: start;
   text-decoration: none;
   cursor: pointer;
+}
+
+.manage:has(.supporting) .grow {
+  margin-block: -12px;
+  padding-block: 12px;
 }
 
 .drag-handle {
@@ -1275,9 +1288,9 @@ html.locked {
 .field input {
   width: 100%;
   height: 56px;
-  padding: 0 15px;
-  border: 1px solid var(--md-outline);
-  border-radius: 4px;
+  padding: 24px 15px 8px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 12px;
   background: transparent;
   color: var(--md-on-surface);
   outline: none;
@@ -1287,16 +1300,12 @@ html.locked {
 
 .field input:focus {
   border-color: var(--md-primary);
-  box-shadow: inset 0 0 0 1px var(--md-primary);
+  box-shadow: inset 0 0 0 2px var(--md-primary);
 }
 
 @media (hover: hover) {
   .field input:hover:not(:focus) {
-    border-color: var(--md-on-surface);
-  }
-
-  .field input:hover:not(:focus) + span {
-    color: var(--md-on-surface);
+    border-color: var(--md-outline);
   }
 }
 
@@ -1313,28 +1322,22 @@ html.locked {
 .field span {
   position: absolute;
   top: 28px;
-  left: 12px;
-  max-width: calc(100% - 24px);
-  padding: 0 4px;
-  background: var(--md-surface-container-high);
+  left: 16px;
+  max-width: calc(100% - 32px);
   color: var(--md-on-surface-variant);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
   transform: translateY(-50%);
-  transform-origin: left center;
-  transition: top var(--md-fast-spatial), transform var(--md-fast-spatial), color var(--md-fast-effects);
+  transform-origin: left top;
+  transition: top var(--md-fast-spatial), transform var(--md-fast-spatial);
 }
 
 .field input:focus + span,
 .field input:not(:placeholder-shown) + span {
-  top: 0;
-  transform: translateY(-50%) scale(0.75);
-}
-
-.field input:focus + span {
-  color: var(--md-primary);
+  top: 8px;
+  transform: scale(0.75);
 }
 
 .choices {
