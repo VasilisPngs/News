@@ -608,7 +608,6 @@ async function refreshRoute(request, env) {
   return json({ added });
 }
 
-const IMAGE_FAIL_LIMIT = 3;
 const IMAGE_SKIP_MS = 6 * 3600000;
 const IMAGE_CACHE_MAX = 200;
 const imageFails = new Map();
@@ -622,22 +621,20 @@ function imageHost(url) {
 }
 
 function skipResize(host, now) {
-  const entry = host && imageFails.get(host);
-  if (!entry) return false;
-  if (now >= entry.until) {
+  const until = host && imageFails.get(host);
+  if (!until) return false;
+  if (now >= until) {
     imageFails.delete(host);
     return false;
   }
-  return entry.count >= IMAGE_FAIL_LIMIT;
+  return true;
 }
 
 function noteResizeFail(host, now) {
   if (!host) return;
-  const current = imageFails.get(host);
-  const count = current && now < current.until ? current.count + 1 : 1;
-  if (!current && imageFails.size >= IMAGE_CACHE_MAX) imageFails.delete(imageFails.keys().next().value);
+  if (!imageFails.has(host) && imageFails.size >= IMAGE_CACHE_MAX) imageFails.delete(imageFails.keys().next().value);
   imageFails.delete(host);
-  imageFails.set(host, { count, until: now + IMAGE_SKIP_MS });
+  imageFails.set(host, now + IMAGE_SKIP_MS);
 }
 
 async function imageRoute(request, env) {

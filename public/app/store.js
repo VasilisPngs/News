@@ -96,6 +96,7 @@ export function feed(tab, source = null, q = "") {
 
 const failed = new Set();
 const generations = new Map();
+const sessionOpened = new Set();
 
 export const feedFailed = (tab, source = null, q = "") => failed.has(feedKey(tab, source, q));
 
@@ -110,12 +111,22 @@ export function loadFeed(tab, source = null, force = false, q = "", reset = fals
     .then(({ items = [], more }) => {
       if (generations.get(key) !== gen) return feeds.get(key);
       const previous = feeds.get(key);
-      const last = items.at(-1);
+      let loaded = items;
+      if (tab === "foryou" && reset) sessionOpened.clear();
+      if (tab === "foryou" && !reset && previous && sessionOpened.size) {
+        const incoming = new Set(loaded.map((item) => item.id));
+        const merged = loaded.slice();
+        previous.items.forEach((item, index) => {
+          if (sessionOpened.has(item.id) && !incoming.has(item.id)) merged.splice(Math.min(index, merged.length), 0, item);
+        });
+        loaded = merged;
+      }
+      const last = loaded.at(-1);
       const older = !reset && !q && more !== undefined && previous && last ? previous.items.filter((item) => item.published < last.published || (item.published === last.published && item.id < last.id)) : [];
-      const next = { items: [...items, ...older], at: Date.now(), fresh: true, more: older.length ? previous.more !== false : Boolean(more), stored: items.length };
+      const next = { items: [...loaded, ...older], at: Date.now(), fresh: true, more: older.length ? previous.more !== false : Boolean(more), stored: loaded.length };
       const recovered = failed.delete(key);
       feeds.set(key, next);
-      if (!q) writeJson(`news.feed.${key}`, { items, at: next.at, more: Boolean(more) });
+      if (!q) writeJson(`news.feed.${key}`, { items: loaded, at: next.at, more: Boolean(more) });
       if (recovered || !previous || JSON.stringify(previous.items) !== JSON.stringify(next.items)) changed();
       return next;
     })
@@ -263,15 +274,17 @@ function beacon(payload, path = "/api/article") {
 export const markSeen = (ids) => beacon({ ids }, "/api/seen");
 
 export async function pullRefresh(tab, source) {
+  if (tab === "foryou") sessionOpened.clear();
   await post("/api/refresh", { tab }, SLOW_TIMEOUT_MS).catch(() => {});
   for (const key of [...feeds.keys()]) {
     if (key.includes("?")) feeds.delete(key);
   }
-  await Promise.all([loadFeed(tab, null, true).catch(() => {}), tab === "sources" && source ? loadFeed(tab, source, true).catch(() => {}) : null]);
+  await Promise.all([loadFeed(tab, null, true, "", tab === "foryou").catch(() => {}), tab === "sources" && source ? loadFeed(tab, source, true).catch(() => {}) : null]);
 }
 
 export function markOpened(article) {
-  patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items.map((item) => (item.id === article.id ? { ...item, opened: true } : item))));
+  sessionOpened.add(article.id);
+  patch((items) => items.map((item) => (item.id === article.id ? { ...item, opened: true } : item)));
   beacon({ id: article.id, action: "open" });
   const now = Date.now();
   writeJson(DWELL_KEY, { id: article.id, openedAt: now, at: document.visibilityState === "hidden" ? now : null });
@@ -318,6 +331,7 @@ export async function articleAction(article, action) {
     throw error;
   }
   if (action === "less") {
+    sessionOpened.delete(article.id);
     patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items));
   } else if (action === "unsave") {
     patch((items, key) => (key === "saved" ? items.filter((item) => item.id !== article.id) : items));

@@ -65,6 +65,31 @@ test("a feed that sends no length is read only up to the size limit", async () =
   const { text } = await download("https://huge.example/feed");
   assert.equal(text.length, 2_000_000);
   assert.ok(pulled < 2_200_000, `read ${pulled} bytes`);
+
+  let pagePulled = 0;
+  const headBytes = new TextEncoder().encode('<html><head><meta property="og:image" content="https://huge.example/pic.jpg"></head><body>');
+  network([
+    [
+      "https://huge.example/article",
+      () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (pagePulled === 0) {
+                pagePulled += headBytes.length;
+                return controller.enqueue(headBytes);
+              }
+              if (pagePulled >= 5_000_000) return controller.close();
+              pagePulled += chunk.length;
+              controller.enqueue(chunk);
+            }
+          }),
+          { headers: { "content-type": "text/html", "content-length": "5000000" } }
+        )
+    ]
+  ]);
+  assert.equal(await pageImage("https://huge.example/article"), "https://huge.example/pic.jpg");
+  assert.ok(pagePulled < 200_000, `read ${pagePulled} bytes`);
 });
 
 test("hostile feeds and pages are parsed in time that grows only with their size", async () => {

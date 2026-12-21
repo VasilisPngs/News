@@ -5,12 +5,15 @@ const THUMB_MIN = 200;
 const IMAGE_EXT = /\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BYTES = 2_000_000;
+const HEAD_MAX_BYTES = 200_000;
 const AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 const FEED_TYPES = /application\/(rss|atom)\+xml/i;
 const GUESSES = ["/feed", "/rss", "/rss.xml", "/feed.xml", "/atom.xml", "/index.xml", "/feed/"];
 const ICON_REL = /(^|\s)(icon|apple-touch-icon(-precomposed)?)(\s|$)/;
 const ICON_MIN = 48;
+const BLOCK_RE = new Map();
+const ATTR_RE = new Map();
 
 function entities(value) {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code) => {
@@ -38,8 +41,9 @@ function clean(value) {
 }
 
 function blocks(text, name) {
-  const open = new RegExp(`<${name}(?=[\\s>/])`, "gi");
-  const close = new RegExp(`</${name}>`, "gi");
+  const [open, close] = BLOCK_RE.getOrInsertComputed(name, () => [new RegExp(`<${name}(?=[\\s>/])`, "gi"), new RegExp(`</${name}>`, "gi")]);
+  open.lastIndex = 0;
+  close.lastIndex = 0;
   const found = [];
   for (let match = open.exec(text); match; match = open.exec(text)) {
     const tagEnd = text.indexOf(">", match.index);
@@ -61,7 +65,8 @@ function blocks(text, name) {
 const tag = (block, name) => blocks(block, name)[0] ?? "";
 
 function attribute(element, name) {
-  const match = element.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`, "i"));
+  const pattern = ATTR_RE.getOrInsertComputed(name, () => new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'=<>` + "`" + `]+))`, "i"));
+  const match = element.match(pattern);
   return match ? entities(match[2] ?? match[3] ?? match[4] ?? "") : "";
 }
 
@@ -165,26 +170,34 @@ export function parseFeed(text, base, now = Date.now()) {
   return { title: title.slice(0, 80), site, items };
 }
 
-export async function download(url, headers = {}) {
+export async function download(url, headers = {}, head = false) {
   const response = await fetch(url, {
     headers: { "user-agent": AGENT, accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8, */*;q=0.5", ...headers },
     redirect: "follow",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
   });
   if (response.status === 304) return { status: 304, text: "", url: response.url || url };
+  const limit = head ? HEAD_MAX_BYTES : MAX_BYTES;
   const length = Number(response.headers.get("content-length"));
-  if (!response.ok || length > MAX_BYTES) {
+  if (!response.ok || (!head && length > MAX_BYTES)) {
     await response.body?.cancel();
     return { status: response.status || 502, text: "", url: response.url || url };
   }
   const parts = [];
+  const scanner = head ? new TextDecoder() : null;
   let size = 0;
+  let tail = "";
   for await (const chunk of response.body ?? []) {
     parts.push(chunk);
     size += chunk.byteLength;
-    if (size >= MAX_BYTES) break;
+    if (head) {
+      const piece = tail + scanner.decode(chunk, { stream: true });
+      if (/<\/head>/i.test(piece)) break;
+      tail = piece.slice(-7);
+    }
+    if (size >= limit) break;
   }
-  const text = decode((await new Blob(parts).bytes()).subarray(0, MAX_BYTES), response.headers.get("content-type"));
+  const text = decode((await new Blob(parts).bytes()).subarray(0, limit), response.headers.get("content-type"));
   return { status: response.status, text, url: response.url || url, etag: response.headers.get("etag"), modified: response.headers.get("last-modified") };
 }
 
@@ -198,7 +211,7 @@ function decode(bytes, type) {
   }
 }
 
-const headOf = (html) => html.slice(0, Math.max(html.search(/<\/head>/i), 0) || 200000);
+const headOf = (html) => html.slice(0, Math.max(html.search(/<\/head>/i), 0) || HEAD_MAX_BYTES);
 
 function alternates(html, base) {
   const found = [];
@@ -227,7 +240,7 @@ const PAGE_IMAGE = /\s(property|name)\s*=\s*["']?(og:image(:secure_url)?|twitter
 
 export async function pageImage(url) {
   try {
-    const page = await download(url);
+    const page = await download(url, {}, true);
     if (page.status !== 200) return "";
     for (const element of upTo(headOf(page.text), ">").match(/<meta\b[^>]*>/gi) || []) {
       if (!PAGE_IMAGE.test(element)) continue;
@@ -241,7 +254,7 @@ export async function pageImage(url) {
 export async function siteIcon(site) {
   const home = new URL("/", site).href;
   try {
-    const page = await download(home);
+    const page = await download(home, {}, true);
     if (page.status === 200 && !looksLikeFeed(page.text)) return pickIcon(page.text, page.url);
   } catch {}
   return new URL("/favicon.ico", home).href.replace(/^http:/, "https:");
