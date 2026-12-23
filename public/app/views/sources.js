@@ -169,6 +169,7 @@ export function renderSources(container) {
         searchQuery = "";
         searchBar.classList.remove("filled");
         clearTimeout(searchTimer);
+        searchTimer = 0;
         runSearch(false);
         if (document.activeElement === clear) input.focus();
       },

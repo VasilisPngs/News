@@ -654,7 +654,8 @@ async function imageRoute(request, env) {
   const outcome = resized && resized.headers.get("cf-resized");
   if (resized && resized.ok && outcome && !outcome.includes("err=")) {
     if (host) imageFails.delete(host);
-    return new Response(resized.body, { headers: { "content-type": resized.headers.get("content-type"), "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`, vary: "accept" } });
+    const type = resized.headers.get("content-type");
+    return new Response(resized.body, { headers: { ...(type ? { "content-type": type } : {}), "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`, vary: "accept" } });
   }
   await resized?.body?.cancel();
   if (outcome && outcome.includes("err=9408")) noteResizeFail(host, now);
@@ -816,7 +817,7 @@ async function backfill(env, now, preloaded = null) {
       topicsEmbedded = true;
     }
   }
-  const rows = preloaded ? preloaded.articles : (await env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH).all()).results;
+  const rows = preloaded ? preloaded.articles : (await env.DB.prepare("SELECT id, title, published_at AS published FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH).all()).results;
   if (rows.length === 0) {
     if (topicsEmbedded) await rescore(env, now);
     return 0;
@@ -1044,6 +1045,7 @@ async function notify(env, now, touched) {
     subscriptions.results.map(async (subscription) => {
       try {
         const response = await sendPush(jwk, subscription, notification, origin);
+        await response.body?.cancel();
         if (response.ok) delivered += 1;
         else if (response.status === 404 || response.status === 410) gone.push(subscription.endpoint);
         else console.error(JSON.stringify({ push_failed: response.status }));
@@ -1156,7 +1158,7 @@ export default {
           : env.DB.prepare("SELECT id, name FROM topics WHERE pooled_at IS NULL ORDER BY created_at LIMIT 1");
         const [unembeddedTopics, unembeddedArticles, imagelessArticles, nextTopic, openCandidates, rescoreRow] = await env.DB.batch([
           env.DB.prepare("SELECT id, name FROM topics WHERE vector IS NULL"),
-          env.DB.prepare("SELECT id, title FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH),
+          env.DB.prepare("SELECT id, title, published_at AS published FROM articles WHERE vector IS NULL AND published_at > ?1 ORDER BY published_at DESC LIMIT ?2").bind(now - WINDOW_MS, EMBED_BATCH),
           env.DB.prepare("SELECT id, url FROM articles WHERE image IS NULL ORDER BY published_at DESC LIMIT ?1").bind(POSTERS_PER_RUN),
           topicQuery,
           env.DB.prepare("SELECT c.topic, c.target, t.name FROM candidates c JOIN topics t ON t.id = c.topic WHERE c.tried = 0 ORDER BY c.rowid LIMIT ?1").bind(POOL_PER_RUN),

@@ -122,6 +122,7 @@ export function grouper(recent) {
     let story = id;
     let closest = SAME_STORY;
     for (const member of members) {
+      if (member.vector.length !== vector.length) continue;
       const value = dot(vector, member.vector) * inv * member.inv;
       if (value >= closest) {
         closest = value;
