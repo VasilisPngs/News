@@ -314,7 +314,7 @@ export function finishDwell(minimum = 0) {
 }
 
 export async function articleAction(article, action) {
-  const snapshot = new Map([...feeds].map(([key, value]) => [key, { ...value, items: value.items.map((item) => ({ ...item })) }]));
+  const inserted = action === "save" && feeds.has("saved") && !feeds.get("saved").items.some((item) => item.id === article.id);
   if (action === "save") {
     patch((items, key) => (key === "saved" && !items.some((item) => item.id === article.id) ? [{ ...article, saved: true }, ...items] : items).map((item) => (item.id === article.id ? { ...item, saved: true } : item)));
   } else if (action === "unsave") {
@@ -323,11 +323,11 @@ export async function articleAction(article, action) {
   try {
     await post("/api/article", { id: article.id, action });
   } catch (error) {
-    for (const [key, previous] of snapshot) {
-      feeds.set(key, previous);
-      if (!key.includes("?")) writeJson(`news.feed.${key}`, { items: previous.items.slice(0, previous.stored ?? previous.items.length), at: previous.at, more: Boolean(previous.more) });
+    if (action === "save") {
+      patch((items, key) => (key === "saved" && inserted ? items.filter((item) => item.id !== article.id) : items).map((item) => (item.id === article.id ? { ...item, saved: false } : item)));
+    } else if (action === "unsave") {
+      patch((items, key) => (key === "saved" ? items : items.map((item) => (item.id === article.id ? { ...item, saved: true } : item))));
     }
-    if (action === "save" || action === "unsave") changed();
     throw error;
   }
   if (action === "less") {
