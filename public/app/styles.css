@@ -56,7 +56,6 @@
   --md-fast-effects: 149ms linear(0, 0.1788, 0.4524, 0.6683, 0.8099, 0.8949, 0.9434, 0.97, 0.9844, 0.992, 0.9959, 0.9979, 1);
   --md-default-effects: 230ms linear(0, 0.0855, 0.2526, 0.4262, 0.5766, 0.6961, 0.7862, 0.852, 0.8987, 0.9314, 0.9539, 0.9692, 0.9796, 0.9865, 0.9912, 0.9942, 0.9962, 0.9975, 0.9984, 1);
   --spring-medium: 238ms linear(0, 0.0786, 0.2355, 0.4022, 0.55, 0.6702, 0.7629, 0.8322, 0.8826, 0.9187, 0.9441, 0.9619, 0.9741, 0.9825, 0.9882, 0.9921, 0.9947, 0.9965, 0.9977, 0.9985, 1);
-  --spring-medium-low: 461ms linear(0, 0.0239, 0.0821, 0.159, 0.2443, 0.3309, 0.4145, 0.4926, 0.5638, 0.6275, 0.6837, 0.7327, 0.7751, 0.8115, 0.8426, 0.8689, 0.8911, 0.9098, 0.9254, 0.9385, 0.9493, 0.9584, 0.9658, 0.972, 0.9771, 0.9813, 0.9847, 0.9875, 0.9898, 0.9917, 0.9933, 0.9945, 0.9956, 0.9964, 0.9971, 0.9976, 0.9981, 0.9985, 0.9987, 1);
   --md-shadow-3: 0 1px 3px rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15);
   --md-shadow-4: 0 2px 3px rgb(0 0 0 / 0.3), 0 6px 10px 4px rgb(0 0 0 / 0.15);
   --margin: 16px;
@@ -1268,8 +1267,8 @@ html.locked {
 
 .dialog::backdrop {
   background: rgb(0 0 0 / 0.32);
-  animation: fade-in 70ms linear;
-  transition: opacity 48ms linear;
+  animation: fade-in 220ms linear;
+  transition: opacity 150ms linear;
 }
 
 .dialog.closing {
@@ -1543,11 +1542,11 @@ html.locked {
 }
 
 :root:active-view-transition-type(push, pop)::view-transition-old(root) {
-  animation: shared-axis-out var(--spring-medium-low) both, fade-out 90ms linear 50ms both;
+  animation: shared-axis-out 450ms cubic-bezier(0.2, 0, 0, 1) both, fade-out 158ms linear both;
 }
 
 :root:active-view-transition-type(push, pop)::view-transition-new(root) {
-  animation: shared-axis-in var(--spring-medium-low) both, fade-in 90ms linear 50ms both;
+  animation: shared-axis-in 450ms cubic-bezier(0.2, 0, 0, 1) both, fade-in 292ms linear 158ms both;
 }
 
 :root:active-view-transition-type(pop)::view-transition-old(root) {
@@ -1560,11 +1559,11 @@ html.locked {
 }
 
 :root:active-view-transition-type(tab)::view-transition-old(root) {
-  animation: fade-out 90ms linear both, scale-out var(--spring-medium-low) both;
+  animation: fade-out 158ms linear both;
 }
 
 :root:active-view-transition-type(tab)::view-transition-new(root) {
-  animation: fade-in 210ms linear 90ms both, scale-in var(--spring-medium-low) both;
+  animation: fade-in 292ms linear 158ms both, fade-through-in 450ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 :root:active-view-transition-type(tab)::view-transition-old(navbar) {
@@ -1577,25 +1576,25 @@ html.locked {
 
 @keyframes shared-axis-out {
   to {
-    transform: translateX(-20%);
+    transform: translateX(-30px);
   }
 }
 
 @keyframes shared-axis-in {
   from {
-    transform: translateX(20%);
+    transform: translateX(30px);
   }
 }
 
 @keyframes shared-axis-back-out {
   to {
-    transform: translateX(20%);
+    transform: translateX(30px);
   }
 }
 
 @keyframes shared-axis-back-in {
   from {
-    transform: translateX(-20%);
+    transform: translateX(-30px);
   }
 }
 
@@ -1605,9 +1604,9 @@ html.locked {
   }
 }
 
-@keyframes scale-out {
-  to {
-    transform: scale(1.05);
+@keyframes fade-through-in {
+  from {
+    transform: scale(0.92);
   }
 }
 
@@ -1663,7 +1662,7 @@ html.locked {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 200px;
+  min-width: 112px;
   max-width: min(280px, calc(100% - 32px));
   margin: 4px 0 calc(var(--navbar) + 8px);
   transform-origin: top left;
@@ -1690,6 +1689,7 @@ html.locked {
   border-radius: 8px;
   background: var(--md-surface-container-low);
   overflow: hidden;
+  transition: border-radius var(--md-fast-spatial);
 }
 
 .menu-section:first-child {
@@ -1700,6 +1700,12 @@ html.locked {
 .menu-section:last-child {
   border-bottom-left-radius: 16px;
   border-bottom-right-radius: 16px;
+}
+
+@media (hover: hover) {
+  .menu:has(.menu-section:hover) .menu-section:not(:hover) {
+    border-radius: 8px;
+  }
 }
 
 .menu-item {
@@ -1755,7 +1761,7 @@ html.locked {
   position-area: block-start;
   position-try-fallbacks: flip-block;
   min-width: 40px;
-  max-width: 200px;
+  max-width: 320px;
   min-height: 24px;
   margin: 4px 8px;
   padding: 4px 8px;
@@ -1770,16 +1776,11 @@ html.locked {
   animation: scale-in var(--md-fast-spatial), fade-in var(--md-fast-effects);
 }
 
-@keyframes loading-pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .dialog,
   .dialog::backdrop,
   .menu,
+  .menu-section,
   .snackbar,
   .tooltip,
   .nav-indicator::before,
@@ -1798,11 +1799,6 @@ html.locked {
   .pull.settling {
     animation: none;
     transition: none;
-  }
-
-  .loading .loading-indicator svg,
-  .pull.refreshing .loading-indicator svg {
-    animation: loading-pulse 1.6s ease-in-out infinite;
   }
 }
 
