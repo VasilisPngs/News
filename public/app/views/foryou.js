@@ -63,7 +63,7 @@ addEventListener("visibilitychange", () => {
 
 async function newTopic() {
   const taken = (next) => appState().topics.some((topic) => topic.name.toLocaleLowerCase() === next.toLocaleLowerCase());
-  const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), cancel: t("cancel"), required: true, invalid: taken });
+  const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), invalid: taken });
   if (!name) return;
   try {
     await addTopic(name);

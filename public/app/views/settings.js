@@ -36,13 +36,11 @@ function choice(label, options, current, onPick) {
       class: "list-item action",
       type: "button",
       onclick: () =>
-        chooseDialog(label, options, current, {
-          onSelect: (next) => {
-            if (next === current) return;
-            current = next;
-            value.textContent = options.find((option) => option.value === next).label;
-            onPick(next);
-          }
+        chooseDialog(label, options, current, (next) => {
+          if (next === current) return;
+          current = next;
+          value.textContent = options.find((option) => option.value === next).label;
+          onPick(next);
         })
     },
     el("span", { class: "grow" }, [el("div", { text: label }), value])
@@ -103,9 +101,9 @@ async function attempt(work) {
 
 export function renderTopics(container) {
   const { topics, discovered = [] } = appState();
-  const taken = (name, except = null) => topics.some((topic) => topic.id !== except && topic.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+  const taken = (name) => topics.some((topic) => topic.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
   const createTopic = async () => {
-    const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), cancel: t("cancel"), required: true, invalid: (next) => taken(next) });
+    const name = await promptDialog(t("newTopic"), "", { label: t("topicLabel"), action: t("add"), invalid: taken });
     if (!name) return;
     try {
       await addTopic(name);
@@ -127,7 +125,7 @@ export function renderTopics(container) {
       manageRow(topic.id, topic.name, summary(topic.id), {
         href: `/settings/topics/${topic.id}`,
         onDelete: async () => {
-          if (await confirmDialog(t("deleteTopic"), t("deleteTopicBody"), t("delete"), t("cancel"))) attempt(() => deleteTopic(topic.id));
+          if (await confirmDialog(t("deleteTopic"), t("deleteTopicBody"), t("delete"))) attempt(() => deleteTopic(topic.id));
         }
       })
     )
@@ -151,11 +149,11 @@ export function renderTopic(container, params) {
   container.dataset.title = topic.name;
   barActions.append(
     iconButton("pencil", t("rename"), async () => {
-      const name = await promptDialog(t("rename"), topic.name, { label: t("topicLabel"), action: t("save"), cancel: t("cancel"), required: true, invalid: taken });
+      const name = await promptDialog(t("rename"), topic.name, { label: t("topicLabel"), action: t("save"), invalid: taken });
       if (name) attempt(() => renameTopic(topic.id, name));
     }),
     iconButton("trash", t("delete"), async () => {
-      if (!(await confirmDialog(t("deleteTopic"), t("deleteTopicBody"), t("delete"), t("cancel")))) return;
+      if (!(await confirmDialog(t("deleteTopic"), t("deleteTopicBody"), t("delete")))) return;
       if (await attempt(() => deleteTopic(topic.id))) goBack("/settings/topics");
     })
   );
@@ -187,7 +185,7 @@ const FAILING_THRESHOLD = 3;
 export function renderSourceList(container) {
   const { sources } = appState();
   const createSource = async () => {
-    const url = await promptDialog(t("newSource"), "", { label: t("sourceLabel"), action: t("add"), cancel: t("cancel"), required: true, input: { inputMode: "url", autocapitalize: "none", spellcheck: false, autocorrect: false } });
+    const url = await promptDialog(t("newSource"), "", { label: t("sourceLabel"), action: t("add"), input: { inputMode: "url", autocapitalize: "none", spellcheck: false, autocorrect: false } });
     if (!url) return;
     snackbar(t("sourceSearching"));
     try {
@@ -208,11 +206,11 @@ export function renderSourceList(container) {
     sources.map((source) =>
       manageRow(source.id, source.title, detail(source), {
         onRename: async () => {
-          const title = await promptDialog(t("rename"), source.title, { label: t("namePlaceholder"), action: t("save"), cancel: t("cancel"), required: true });
+          const title = await promptDialog(t("rename"), source.title, { label: t("namePlaceholder"), action: t("save") });
           if (title) attempt(() => renameSource(source.id, title));
         },
         onDelete: async () => {
-          if (await confirmDialog(t("deleteSource"), t("deleteSourceBody"), t("delete"), t("cancel"))) attempt(() => deleteSource(source.id));
+          if (await confirmDialog(t("deleteSource"), t("deleteSourceBody"), t("delete"))) attempt(() => deleteSource(source.id));
         },
         draggable: sources.length > 1
       })

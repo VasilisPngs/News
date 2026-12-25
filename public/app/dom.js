@@ -51,10 +51,7 @@ const ICONS = {
   pencil: "M160-120q-17 0-28.5-11.5T120-160v-97q0-16 6-30.5t17-25.5l505-504q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L313-143q-11 11-25.5 17t-30.5 6h-97Zm544-528 56-56-56-56-56 56 56 56Z"
 };
 
-export function icon(name, label) {
-  const meaning = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
-  return svg("svg", { class: "icon", viewBox: "0 -960 960 960", "data-icon": name, ...meaning }, svg("path", { d: ICONS[name] }));
-}
+export const icon = (name) => svg("svg", { class: "icon", viewBox: "0 -960 960 960", "data-icon": name, "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
 
 export const iconButton = (name, label, onClick, props = {}) => el("button", { class: "icon-btn", type: "button", ariaLabel: label, onclick: onClick, ...props }, icon(name));
 
@@ -706,14 +703,13 @@ function openDialog(build, onClose, role = null) {
   lockPage(app);
   dialog.showModal();
   (dialog.querySelector("input:not([type=radio])") || (keyboard && dialog.querySelector("input[type=radio]:checked, button:not(:disabled), [href]")) || dialog).focus();
-  return close;
 }
 
 const dialogActions = (buttons) => el("div", { class: "dialog-actions" }, buttons);
 
 const textButton = (label, props = {}) => el("button", { class: "btn text", type: "button", text: label, ...props });
 
-export function promptDialog(title, value, { label, action, cancel, required, invalid, input: props } = {}) {
+export function promptDialog(title, value, { label, action, invalid, input: props } = {}) {
   return new Promise((resolve) => {
     let answer = null;
     openDialog(
@@ -723,7 +719,7 @@ export function promptDialog(title, value, { label, action, cancel, required, in
         const initial = (value || "").trim();
         const check = () => {
           const next = input.value.trim();
-          done.disabled = next === initial || (required && !next) || Boolean(invalid && invalid(next));
+          done.disabled = next === initial || !next || Boolean(invalid && invalid(next));
         };
         input.addEventListener("input", check);
         check();
@@ -737,7 +733,7 @@ export function promptDialog(title, value, { label, action, cancel, required, in
               close();
             }
           },
-          [el("h2", { text: title }), el("label", { class: "field" }, [input, el("span", { text: label })]), dialogActions([textButton(cancel, { onclick: close }), done])]
+          [el("h2", { text: title }), el("label", { class: "field" }, [input, el("span", { text: label })]), dialogActions([textButton(t("cancel"), { onclick: close }), done])]
         );
       },
       () => resolve(answer)
@@ -745,7 +741,7 @@ export function promptDialog(title, value, { label, action, cancel, required, in
   });
 }
 
-export function confirmDialog(title, message, action, cancel) {
+export function confirmDialog(title, message, action) {
   return new Promise((resolve) => {
     let answer = false;
     openDialog(
@@ -753,7 +749,7 @@ export function confirmDialog(title, message, action, cancel) {
         el("h2", { text: title }),
         el("p", { text: message }),
         dialogActions([
-          textButton(cancel, { onclick: close }),
+          textButton(t("cancel"), { onclick: close }),
           textButton(action, {
             onclick: () => {
               answer = true;
@@ -768,49 +764,22 @@ export function confirmDialog(title, message, action, cancel) {
   });
 }
 
-export function chooseDialog(title, options, current, { onSelect, action = t("ok"), cancel = t("cancel") } = {}) {
-  return new Promise((resolve) => {
-    let selected = current === undefined ? null : current;
-    let answer = null;
-    const heading = el("h2", { id: uid(), text: title });
-    openDialog(
-      (close) => {
-        const confirm = onSelect ? null : textButton(action, { disabled: selected === null || selected === current, onclick: () => { answer = selected; close(); } });
-        const list = el(
-          "div",
-          {
-            class: "choices",
-            role: "radiogroup",
-            "aria-labelledby": heading.id,
-            onkeydown: onSelect
-              ? null
-              : (event) => {
-                  if (event.key !== "Enter" || confirm.disabled) return;
-                  event.preventDefault();
-                  answer = selected;
-                  close();
-                }
-          },
-          options.map((option) => {
-            const input = el("input", {
-              type: "radio",
-              class: "radio",
-              name: "choice",
-              checked: option.value === selected,
-              onchange: () => {
-                selected = option.value;
-                if (onSelect) onSelect(selected);
-                else confirm.disabled = selected === null || selected === current;
-              }
-            });
-            return el("label", { class: "choice" }, [input, el("span", { text: option.label })]);
-          })
-        );
-        return [heading, list, dialogActions(onSelect ? [textButton(action, { onclick: close })] : [textButton(cancel, { onclick: close }), confirm])];
-      },
-      () => resolve(answer)
-    );
-  });
+export function chooseDialog(title, options, current, onSelect) {
+  const heading = el("h2", { id: uid(), text: title });
+  openDialog((close) => [
+    heading,
+    el(
+      "div",
+      { class: "choices", role: "radiogroup", "aria-labelledby": heading.id },
+      options.map((option) =>
+        el("label", { class: "choice" }, [
+          el("input", { type: "radio", class: "radio", name: "choice", checked: option.value === current, onchange: () => onSelect(option.value) }),
+          el("span", { text: option.label })
+        ])
+      )
+    ),
+    dialogActions([textButton(t("ok"), { onclick: close })])
+  ]);
 }
 
 function menuItem(item, close) {
