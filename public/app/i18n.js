@@ -11,6 +11,7 @@ const STRINGS = {
   delete: "Διαγραφή",
   rename: "Μετονομασία",
   cancel: "Ακύρωση",
+  ok: "Εντάξει",
   add: "Προσθήκη",
   save: "Αποθήκευση",
   namePlaceholder: "Όνομα",
@@ -24,7 +25,6 @@ const STRINGS = {
   moveUp: "Μετακίνηση επάνω",
   moveDown: "Μετακίνηση κάτω",
 
-  forYouTitle: "Για εσάς",
   newTopic: "Νέο θέμα",
   topicLabel: "Θέμα",
   topicExists: "Αυτό το θέμα υπάρχει ήδη",

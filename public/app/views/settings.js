@@ -35,13 +35,15 @@ function choice(label, options, current, onPick) {
     {
       class: "list-item action",
       type: "button",
-      onclick: async () => {
-        const next = await chooseDialog(label, options, current);
-        if (!next || next === current) return;
-        current = next;
-        value.textContent = options.find((option) => option.value === next).label;
-        onPick(next);
-      }
+      onclick: () =>
+        chooseDialog(label, options, current, {
+          onSelect: (next) => {
+            if (next === current) return;
+            current = next;
+            value.textContent = options.find((option) => option.value === next).label;
+            onPick(next);
+          }
+        })
     },
     el("span", { class: "grow" }, [el("div", { text: label }), value])
   );

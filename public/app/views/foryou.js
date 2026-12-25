@@ -105,7 +105,7 @@ function page(state) {
 }
 
 export function renderForYou(container) {
-  container.dataset.title = t("forYouTitle");
+  container.dataset.title = "News";
   if (appState().topics.length === 0) {
     stopForYou();
     container.append(
