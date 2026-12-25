@@ -1,4 +1,4 @@
-import { el, icon, iconButton, emptyState, promptDialog, snackbar, chipStrip, filterChip, loading } from "../dom.js";
+import { el, icon, iconButton, emptyState, promptDialog, snackbar, chipStrip, filterChip, loading, pageHead, setFab } from "../dom.js";
 import { t, dayLabel, dayStart } from "../i18n.js";
 import { appState, feed, loadFeed, loadMore, addSource, feedFailed } from "../store.js";
 import { readLocal, writeLocal } from "../storage.js";
@@ -54,6 +54,7 @@ export function renderSources(container) {
   const stored = readLocal(SOURCE_KEY);
   const active = sources.some((source) => source.id === stored) ? stored : null;
   container.dataset.title = t("sourcesTitle");
+  container.append(pageHead(t("sourcesTitle")));
   if (sources.length === 0) {
     stopSources();
     container.append(page(emptyState("news", t("noSources"), t("noSourcesHint"), el("button", { class: "btn", type: "button", text: t("newSource"), onclick: newSource }))));
@@ -70,9 +71,9 @@ export function renderSources(container) {
   };
   barActions.append(
     iconButton(searchOpen ? "close" : "search", t(searchOpen ? "close" : "search"), toggleSearch),
-    iconButton("refresh", t("refresh"), refreshNow),
-    iconButton("add", t("newSource"), newSource)
+    iconButton("refresh", t("refresh"), refreshNow)
   );
+  setFab({ icon: "add", label: t("newSource"), onClick: newSource });
   const results = el("div", { class: "feed-groups" });
   const paintResults = (q) => {
     observer?.disconnect();
@@ -87,8 +88,10 @@ export function renderSources(container) {
       return;
     }
     const nodes = [];
+    let offset = 0;
     for (const [day, items] of Map.groupBy(current.items, (item) => dayStart(item.published))) {
-      nodes.push(el("section", { class: "group" }, [el("h2", { text: dayLabel(day) }), articleList(items, "sources")]));
+      nodes.push(el("section", { class: "group" }, [el("h2", { text: dayLabel(day) }), articleList(items, "sources", offset)]));
+      offset += items.length;
     }
     if (current.more !== false) {
       const more = loading();

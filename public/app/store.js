@@ -111,7 +111,7 @@ export function loadFeed(tab, source = null, force = false, q = "", reset = fals
     .then(({ items = [], more }) => {
       if (generations.get(key) !== gen) return feeds.get(key);
       const previous = feeds.get(key);
-      let loaded = items;
+      let loaded = tab === "foryou" && pendingLess.size ? items.filter((item) => !pendingLess.has(item.id)) : items;
       if (tab === "foryou" && reset) sessionOpened.clear();
       if (tab === "foryou" && !reset && previous && sessionOpened.size) {
         const incoming = new Set(loaded.map((item) => item.id));
@@ -311,6 +311,42 @@ export function finishDwell(minimum = 0) {
   if (elapsed < minimum) return;
   writeLocal(DWELL_KEY, null);
   beacon({ id: pending.id, action: "dwell", seconds: Math.min(DWELL_MAX, Math.max(0, Math.round(elapsed / 1000))) });
+}
+
+const pendingLess = new Map();
+
+export function flushPendingLess(useBeacon = false) {
+  for (const entry of [...pendingLess.values()]) entry.commit(useBeacon);
+}
+
+export function deferLess(article) {
+  const previous = feeds.get("foryou");
+  const index = previous ? previous.items.findIndex((item) => item.id === article.id) : -1;
+  sessionOpened.delete(article.id);
+  patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items));
+  let settled = false;
+  const entry = {
+    commit: (useBeacon = false) => {
+      if (settled) return;
+      settled = true;
+      pendingLess.delete(article.id);
+      if (useBeacon) beacon({ id: article.id, action: "less" });
+      else post("/api/article", { id: article.id, action: "less" }).catch(() => {});
+    },
+    undo: () => {
+      if (settled) return;
+      settled = true;
+      pendingLess.delete(article.id);
+      patch((items, key) => {
+        if (key !== "foryou" || items.some((item) => item.id === article.id)) return items;
+        const next = items.slice();
+        next.splice(index >= 0 ? Math.min(index, next.length) : 0, 0, article);
+        return next;
+      });
+    }
+  };
+  pendingLess.set(article.id, entry);
+  return entry;
 }
 
 export async function articleAction(article, action) {

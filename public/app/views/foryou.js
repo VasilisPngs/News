@@ -1,4 +1,4 @@
-import { el, icon, iconButton, emptyState, promptDialog, snackbar, loading } from "../dom.js";
+import { el, icon, iconButton, emptyState, promptDialog, snackbar, loading, pageHead, setFab } from "../dom.js";
 import { t, CATEGORIES } from "../i18n.js";
 import { appState, feed, loadFeed, addTopic, markSeen, feedFailed } from "../store.js";
 import { articleList } from "./articles.js";
@@ -106,6 +106,7 @@ function page(state) {
 
 export function renderForYou(container) {
   container.dataset.title = "News";
+  container.append(pageHead("News"));
   if (appState().topics.length === 0) {
     stopForYou();
     container.append(
@@ -114,7 +115,8 @@ export function renderForYou(container) {
     );
     return;
   }
-  barActions.append(iconButton("refresh", t("refresh"), refreshNow), iconButton("add", t("newTopic"), newTopic));
+  barActions.append(iconButton("refresh", t("refresh"), refreshNow));
+  setFab({ icon: "add", label: t("newTopic"), onClick: newTopic });
   loadFeed("foryou").catch(() => {});
   const current = feed("foryou");
   if (!current && !feedFailed("foryou")) {

@@ -53,16 +53,26 @@ const READ_SECONDS = 60;
 const THUMBNAIL = 288;
 const PICTURE = /^\/api\/image\/([0-9a-f]{32})$/;
 const ARTICLE_OPEN = /^\/api\/open\/([0-9a-f]{32})$/;
-const BOOKMARK_COOKIE = "d1_bookmark";
+const BOOKMARK_COOKIE = "__Secure-d1_bookmark";
 const BOOKMARK_MAX_AGE = 60;
 
-const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const API_HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+  "cross-origin-resource-policy": "same-origin",
+  "referrer-policy": "no-referrer",
+  vary: "sec-fetch-dest, sec-fetch-mode, sec-fetch-site",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY"
+};
+
+const json = (body, status = 200) => Response.json(body, { status, headers: API_HEADERS });
 
 const sessionRoot = new WeakMap();
 
 function readBookmark(request) {
   const header = request.headers.get("cookie") || "";
-  const match = header.match(/(?:^|;\s*)d1_bookmark=([0-9a-zA-Z_-]{8,128})(?:;|$)/);
+  const match = header.match(/(?:^|;\s*)(?:__Secure-)?d1_bookmark=([0-9a-zA-Z_-]{8,128})(?:;|$)/);
   return match ? match[1] : null;
 }
 
@@ -655,7 +665,16 @@ async function imageRoute(request, env) {
   if (resized && resized.ok && outcome && !outcome.includes("err=")) {
     if (host) imageFails.delete(host);
     const type = resized.headers.get("content-type");
-    return new Response(resized.body, { headers: { ...(type ? { "content-type": type } : {}), "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`, vary: "accept" } });
+    return new Response(resized.body, {
+      headers: {
+        ...(type ? { "content-type": type } : {}),
+        "cache-control": `private, max-age=${RETENTION_MS / 1000}, immutable`,
+        "cross-origin-resource-policy": "same-origin",
+        "referrer-policy": "no-referrer",
+        vary: "accept",
+        "x-content-type-options": "nosniff"
+      }
+    });
   }
   await resized?.body?.cancel();
   if (outcome && outcome.includes("err=9408")) noteResizeFail(host, now);
@@ -1085,7 +1104,7 @@ async function openRoute(request, env, ctx) {
       })().catch(() => {})
     );
   }
-  return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
 }
 
 async function prune(env, now) {

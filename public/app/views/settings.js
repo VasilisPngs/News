@@ -1,4 +1,4 @@
-import { el, icon, iconButton, snackbar, confirmDialog, chooseDialog, promptDialog, switchInput, sortable, emptyState } from "../dom.js";
+import { el, icon, iconButton, snackbar, pageHead, setFab, confirmDialog, chooseDialog, promptDialog, switchInput, sortable, emptyState } from "../dom.js";
 import { t, formatter } from "../i18n.js";
 import { goBack } from "../router.js";
 import { themeMode, themeModes, setTheme } from "../theme.js";
@@ -24,10 +24,6 @@ function link(href, label, detail) {
   return el("a", { class: "list-item action", href, "data-link": "" }, [el("span", { class: "grow", text: label }), detail ? el("span", { class: "trailing", text: detail }) : null]);
 }
 
-function addRow(label, onClick) {
-  return el("button", { class: "list-item action", type: "button", onclick: onClick }, [icon("add"), el("span", { class: "grow", text: label })]);
-}
-
 function choice(label, options, current, onPick) {
   const value = el("div", { class: "supporting", text: options.find((option) => option.value === current)?.label || "" });
   return el(
@@ -51,7 +47,7 @@ export function renderSettings(container) {
   const { topics, sources } = appState();
   const count = (value) => (value ? formatter(Intl.NumberFormat).format(value) : "");
   container.dataset.title = t("settingsTitle");
-  container.append(section(t("content"), el("div", { class: "list" }, [link("/settings/topics", t("topics"), count(topics.length)), link("/settings/following", t("sources"), count(sources.length))])));
+  container.append(pageHead(t("settingsTitle")), section(t("content"), el("div", { class: "list" }, [link("/settings/topics", t("topics"), count(topics.length)), link("/settings/following", t("sources"), count(sources.length))])));
 
   if (pushSupported) {
     const alerts = switchInput(pushEnabled(), async (next) => {
@@ -70,10 +66,14 @@ export function renderSettings(container) {
   container.append(section(t("preferences"), el("div", { class: "list" }, [choice(t("theme"), themes, themeMode(), setTheme)])));
 }
 
-function manageList(container, title, rows, empty) {
+function manageList(container, title, rows, empty, fab) {
   barLead.append(iconButton("back", t("back"), () => goBack("/settings")));
   container.dataset.title = title;
-  if (rows.children.length) return container.append(section(null, rows));
+  container.append(pageHead(title));
+  if (rows.children.length) {
+    if (fab) setFab(fab);
+    return container.append(section(null, rows));
+  }
   empty.classList.add("page");
   container.append(empty);
 }
@@ -130,8 +130,13 @@ export function renderTopics(container) {
       })
     )
   );
-  if (topics.length) rows.append(addRow(t("newTopic"), createTopic));
-  manageList(container, t("topics"), rows, emptyState("sparkles", t("noTopics"), t("topicsEmptyHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: createTopic })));
+  manageList(
+    container,
+    t("topics"),
+    rows,
+    emptyState("sparkles", t("noTopics"), t("topicsEmptyHint"), el("button", { class: "btn", type: "button", text: t("newTopic"), onclick: createTopic })),
+    { icon: "add", label: t("newTopic"), onClick: createTopic }
+  );
 }
 
 export function renderTopic(container, params) {
@@ -140,6 +145,7 @@ export function renderTopic(container, params) {
   barLead.append(iconButton("back", t("back"), () => goBack("/settings/topics")));
   if (!topic) {
     container.dataset.title = t("topics");
+    container.append(pageHead(t("topics")));
     const empty = emptyState("sparkles", t("topicNotFound"), t("topicsEmptyHint"));
     empty.classList.add("page");
     container.append(empty);
@@ -158,6 +164,9 @@ export function renderTopic(container, params) {
     })
   );
   const sources = discovered.filter((source) => source.topic === topic.id);
+  const active = sources.filter((source) => !source.muted).length;
+  const subtitle = active === 1 ? t("aiSourcesOne") : active > 1 ? t("aiSourcesOther", { n: formatter(Intl.NumberFormat).format(active) }) : sources.length ? t("aiSourcesMuted") : t("aiSourcesFinding");
+  container.append(pageHead(topic.name, subtitle));
   if (sources.length === 0) {
     const empty = emptyState("sparkles", t("noAiSources"), t("noAiSourcesHint"));
     empty.classList.add("page");
@@ -216,11 +225,11 @@ export function renderSourceList(container) {
       })
     )
   );
-  if (sources.length) rows.append(addRow(t("newSource"), createSource));
   manageList(
     container,
     t("sources"),
     sortable(rows, (ids) => attempt(() => orderSources(ids))),
-    emptyState("news", t("noSources"), t("sourcesEmptyHint"), el("button", { class: "btn", type: "button", text: t("newSource"), onclick: createSource }))
+    emptyState("news", t("noSources"), t("sourcesEmptyHint"), el("button", { class: "btn", type: "button", text: t("newSource"), onclick: createSource })),
+    { icon: "add", label: t("newSource"), onClick: createSource }
   );
 }

@@ -8,6 +8,7 @@ export function el(tag, props = {}, children = []) {
     if (value === false && typeof node[key] !== "boolean") continue;
     if (key === "class") node.className = value;
     else if (key === "text") node.textContent = value;
+    else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
     else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2).toLowerCase(), value);
     else if (key in node) node[key] = value;
     else node.setAttribute(key, value);
@@ -57,7 +58,7 @@ export const iconButton = (name, label, onClick, props = {}) => el("button", { c
 
 export const glide = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth");
 
-const PRESSABLE = ".icon-btn, .btn, .chip, .list-item.action, label.list-item, .menu-item, .nav-item, .article-link, .manage > .grow";
+const PRESSABLE = ".icon-btn, .btn, .fab, .chip, .list-item.action, label.list-item, .menu-item, .nav-item, .article-link, .manage > .grow";
 const TOUCH_SLOP = 8;
 
 function ripple(host, x, y) {
@@ -65,7 +66,7 @@ function ripple(host, x, y) {
   const box = layer.getBoundingClientRect();
   const radius = Math.hypot(box.width, box.height) / 2 + 10;
   const timing = (duration, easing = "linear") => ({ duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : duration, easing, fill: "forwards" });
-  const wave = layer.appendChild(el("span", { style: `width: ${radius * 2}px; height: ${radius * 2}px` }));
+  const wave = layer.appendChild(el("span", { style: { width: `${radius * 2}px`, height: `${radius * 2}px` } }));
   const grow = wave.animate({ scale: [(Math.max(box.width, box.height) * 0.3) / radius, 1] }, timing(225, "cubic-bezier(0.4, 0, 0.2, 1)"));
   const cx = Math.min(Math.max(x - box.left, 0), box.width);
   const cy = Math.min(Math.max(y - box.top, 0), box.height);
@@ -151,19 +152,32 @@ function showTip(target) {
   node.showPopover({ source: target });
 }
 
+function tipTarget(node) {
+  const target = node.closest(".icon-btn[aria-label], .fab[aria-label]");
+  if (!target || target.ariaExpanded === "true") return null;
+  const label = target.querySelector(".fab-label");
+  if (label && getComputedStyle(label).display !== "none") return null;
+  return target;
+}
+
 export function startTooltips() {
   document.addEventListener("pointerover", (event) => {
-    const target = event.pointerType === "mouse" ? event.target.closest(".icon-btn[aria-label]") : null;
+    const target = event.pointerType === "mouse" ? tipTarget(event.target) : null;
     if (!target || target.contains(event.relatedTarget)) return;
     clearTimeout(tipTimer);
     tipTimer = setTimeout(() => showTip(target), 500);
   });
   document.addEventListener("pointerout", (event) => {
-    const target = event.target.closest(".icon-btn");
+    const target = event.target.closest(".icon-btn, .fab");
     if (target && !target.contains(event.relatedTarget)) hideTip();
   });
   document.addEventListener("focusin", (event) => {
-    if (event.target.matches(".icon-btn[aria-label]:focus-visible")) showTip(event.target);
+    const target = event.target.matches(":focus-visible") ? tipTarget(event.target) : null;
+    if (!target) return;
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => {
+      if (document.activeElement === target && target.matches(":focus-visible") && tipTarget(target)) showTip(target);
+    }, 0);
   });
   document.addEventListener("focusout", hideTip);
   document.addEventListener("pointerdown", hideTip, true);
@@ -563,9 +577,38 @@ export function chipStrip(chips) {
   return strip;
 }
 
+export function pageHead(title, subtitle) {
+  return el("header", { class: "page-head" }, [
+    el("h1", { class: "page-title", text: title }),
+    subtitle ? el("p", { class: "page-subtitle", text: subtitle }) : null
+  ]);
+}
+
+export function setFab(spec) {
+  const host = document.getElementById("fab-host");
+  if (!host) return;
+  if (!spec) return host.replaceChildren();
+  const { icon: symbol, label, onClick, extended = false, disabled = false } = spec;
+  host.replaceChildren(
+    el(
+      "button",
+      {
+        class: extended ? "fab extended" : "fab",
+        type: "button",
+        ariaLabel: label,
+        disabled,
+        onclick: onClick
+      },
+      [icon(symbol), el("span", { class: "fab-label", ariaHidden: "true", text: label })]
+    )
+  );
+}
+
 let persistentBar = null;
 let snackbarTimer = 0;
 let snackbarRun = 0;
+let snackbarActive = false;
+let snackbarDismiss = null;
 
 function showBar(node) {
   const host = document.getElementById("snackbar-host");
@@ -574,9 +617,9 @@ function showBar(node) {
   host.showPopover();
 }
 
-function buildBar(message, action, onAction) {
-  if (!action) return el("div", { class: "snackbar", text: message });
-  return el("div", { class: "snackbar", role: "alert" }, [el("span", { text: message }), el("button", { class: "btn text", type: "button", text: action, onclick: onAction })]);
+function buildBar(message, action, onAction, extra = {}) {
+  if (!action) return el("div", { class: "snackbar", text: message, ...extra });
+  return el("div", { class: "snackbar", role: "alert", ...extra }, [el("span", { text: message }), el("button", { class: "btn text", type: "button", text: action, onclick: onAction })]);
 }
 
 function restorePersistent() {
@@ -590,7 +633,7 @@ export function persistentSnackbar(message, action, onAction) {
   if (!message) {
     if (!persistentBar) return;
     persistentBar = null;
-    if (!snackbarTimer) {
+    if (!snackbarActive) {
       host.replaceChildren();
       if (host.matches(":popover-open")) host.hidePopover();
     }
@@ -599,28 +642,72 @@ export function persistentSnackbar(message, action, onAction) {
   const changed = !persistentBar || persistentBar.message !== message || persistentBar.action !== action;
   persistentBar = { message, action, onAction };
   if (!changed) return;
-  if (!snackbarTimer) showBar(buildBar(message, action, onAction));
+  if (!snackbarActive) showBar(buildBar(message, action, onAction));
   announce(message);
 }
 
-export function snackbar(message) {
+export function snackbar(message, action, onAction, onDismiss) {
   clearTimeout(snackbarTimer);
+  snackbarTimer = 0;
+  if (snackbarDismiss) {
+    const flush = snackbarDismiss;
+    snackbarDismiss = null;
+    flush();
+  }
   const run = ++snackbarRun;
-  const node = buildBar(message);
-  showBar(node);
-  announce(message);
+  snackbarActive = true;
+  snackbarDismiss = onDismiss || null;
+  let remaining = action ? 6000 : 4000;
+  let started = 0;
+  let paused = false;
   const drop = () => {
     if (run !== snackbarRun) return;
     node.remove();
     snackbarTimer = 0;
+    snackbarActive = false;
     restorePersistent();
   };
-  snackbarTimer = setTimeout(() => {
+  const dismiss = (commit) => {
     if (run !== snackbarRun) return;
+    clearTimeout(snackbarTimer);
+    snackbarTimer = 0;
+    const flush = snackbarDismiss;
+    snackbarDismiss = null;
+    if (commit && flush) flush();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return drop();
     node.classList.add("leaving");
     node.addEventListener("transitionend", drop, { once: true });
     setTimeout(drop, 600);
-  }, 4000);
+  };
+  const schedule = () => {
+    if (paused || run !== snackbarRun) return;
+    started = Date.now();
+    snackbarTimer = setTimeout(() => dismiss(true), remaining);
+  };
+  const pause = () => {
+    if (paused || !snackbarTimer) return;
+    paused = true;
+    clearTimeout(snackbarTimer);
+    snackbarTimer = 0;
+    remaining = Math.max(800, remaining - (Date.now() - started));
+  };
+  const resume = () => {
+    if (!paused || node.classList.contains("leaving")) return;
+    paused = false;
+    schedule();
+  };
+  const node = buildBar(
+    message,
+    action,
+    () => {
+      dismiss(false);
+      onAction?.();
+    },
+    action ? { onpointerenter: pause, onpointerleave: resume, onfocusin: pause, onfocusout: resume } : {}
+  );
+  showBar(node);
+  announce(message);
+  schedule();
 }
 
 let lockedAt = null;
@@ -652,7 +739,7 @@ const rootMotion = (name) => {
 export function closeDialogs() {
   const host = document.getElementById("dialog-host");
   const app = document.getElementById("app");
-  releaseMenuAnchor();
+  if (openMenu && openMenu.matches(":popover-open")) openMenu.hidePopover();
   for (const trigger of document.querySelectorAll('[aria-expanded="true"]')) trigger.ariaExpanded = "false";
   for (const dialog of host.querySelectorAll("dialog")) {
     if (dialog.open) dialog.close();
@@ -786,69 +873,53 @@ function menuItem(item, close) {
   return el("button", { class: "menu-item", type: "button", role: "menuitem", disabled: item.disabled, onclick: () => close(item.onSelect) }, [item.icon ? icon(item.icon) : null, el("span", { class: "menu-label", text: item.label })]);
 }
 
-let menuAnchor = null;
-
-function releaseMenuAnchor(anchor = menuAnchor) {
-  if (!anchor || menuAnchor !== anchor) return;
-  anchor.style.removeProperty("anchor-name");
-  menuAnchor = null;
-}
+let openMenu = null;
 
 function popMenu(anchor, sections) {
-  const host = document.getElementById("dialog-host");
+  if (openMenu && openMenu.matches(":popover-open")) openMenu.hidePopover();
   const keyboard = anchor.matches(":focus-visible");
-  const dialog = el("dialog", { class: "menu-backdrop", tabIndex: -1, ariaLabel: anchor.ariaLabel || anchor.textContent });
-  let closed = false;
+  let pending = null;
   const close = (after) => {
-    if (closed) return;
-    closed = true;
-    anchor.ariaExpanded = "false";
-    dialog.classList.add("closing");
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      releaseMenuAnchor(anchor);
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      if (!document.querySelector("dialog[open]")) dispatchEvent(new Event("dialogclosed"));
-      if (after) after();
-    };
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      finish();
-    } else {
-      menu.addEventListener("transitionend", (event) => {
-        if (event.target === menu) finish();
-      });
-      setTimeout(finish, 300);
-    }
+    pending = after || null;
+    if (menu.matches(":popover-open")) menu.hidePopover();
   };
-  const menu = el("div", { class: "menu", role: "menu" }, sections.map((items) => el("div", { class: "menu-section", role: "none" }, items.map((item) => menuItem(item, close)))));
-  dialog.append(menu);
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    close();
-  });
-  dialog.addEventListener("pointerdown", (event) => {
-    if (event.target === dialog) close();
-  });
-  dialog.addEventListener("keydown", (event) => {
-    if (event.key === "Tab") {
-      event.preventDefault();
-      return close();
-    }
-    const items = [...menu.querySelectorAll(".menu-item:not(:disabled)")];
-    const index = items.indexOf(document.activeElement);
-    const next = { ArrowDown: index + 1, ArrowRight: index + 1, ArrowUp: index - 1, ArrowLeft: index - 1, Home: 0, End: items.length - 1 }[event.key];
-    if (next === undefined || !items.length) return;
-    event.preventDefault();
-    items[index < 0 ? 0 : (next + items.length) % items.length].focus();
-  });
-  releaseMenuAnchor();
-  menuAnchor = anchor;
-  anchor.style.anchorName = "--menu-anchor";
-  host.append(dialog);
+  const menu = el(
+    "div",
+    {
+      class: "menu",
+      popover: "auto",
+      role: "menu",
+      tabIndex: -1,
+      ariaLabel: anchor.ariaLabel || anchor.textContent,
+      ontoggle: (event) => {
+        if (event.newState !== "closed") return;
+        anchor.ariaExpanded = "false";
+        if (openMenu === menu) openMenu = null;
+        menu.remove();
+        if (pending) {
+          const run = pending;
+          pending = null;
+          run();
+        }
+      },
+      onkeydown: (event) => {
+        if (event.key === "Tab") {
+          event.preventDefault();
+          return close();
+        }
+        const items = [...menu.querySelectorAll(".menu-item:not(:disabled)")];
+        const index = items.indexOf(document.activeElement);
+        const next = { ArrowDown: index + 1, ArrowRight: index + 1, ArrowUp: index - 1, ArrowLeft: index - 1, Home: 0, End: items.length - 1 }[event.key];
+        if (next === undefined || !items.length) return;
+        event.preventDefault();
+        items[index < 0 ? 0 : (next + items.length) % items.length].focus();
+      }
+    },
+    sections.map((items) => el("div", { class: "menu-section", role: "none" }, items.map((item) => menuItem(item, close))))
+  );
+  openMenu = menu;
+  document.body.append(menu);
   anchor.ariaExpanded = "true";
-  dialog.showModal();
-  ((keyboard && menu.querySelector(".menu-item:not(:disabled)")) || dialog).focus();
+  menu.showPopover({ source: anchor });
+  ((keyboard && menu.querySelector(".menu-item:not(:disabled)")) || menu).focus();
 }

@@ -1,4 +1,4 @@
-import { el, icon, iconButton, emptyState, loading } from "../dom.js";
+import { el, icon, iconButton, emptyState, loading, pageHead } from "../dom.js";
 import { t } from "../i18n.js";
 import { feed, loadFeed, feedFailed } from "../store.js";
 import { navigate } from "../router.js";
@@ -22,6 +22,7 @@ function page(state) {
 
 export function renderSaved(container) {
   container.dataset.title = t("savedTitle");
+  container.append(pageHead(t("savedTitle")));
   loadFeed("saved").catch(() => {});
   const current = feed("saved");
   if (!current && !feedFailed("saved")) {

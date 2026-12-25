@@ -1,6 +1,6 @@
-import { startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar } from "./dom.js";
+import { setFab, startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar } from "./dom.js";
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
-import { appState, storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh } from "./store.js";
+import { appState, storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh, flushPendingLess } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
 import { renderForYou, stopForYou } from "./views/foryou.js";
 import { renderSources, stopSources } from "./views/sources.js";
@@ -87,6 +87,7 @@ function render(force = false) {
     view.replaceChildren();
     barLead.replaceChildren();
     barActions.replaceChildren();
+    setFab(null);
     delete view.dataset.title;
     VIEWS[route.name](view, route.params);
   };
@@ -230,10 +231,15 @@ function boot() {
   loadState().catch(() => {});
   loadPush().then(() => render());
   addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") startDwell();
-    else finishDwell();
+    if (document.visibilityState === "hidden") {
+      startDwell();
+      flushPendingLess(true);
+    } else {
+      finishDwell();
+    }
     refreshVisible();
   });
+  addEventListener("pagehide", () => flushPendingLess(true));
   addEventListener("online", () => {
     clearBrokenPictures();
     refreshedAt = 0;

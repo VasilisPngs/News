@@ -1,6 +1,6 @@
 import { el, iconButton, swipeAction, snackbar } from "../dom.js";
 import { t, ago } from "../i18n.js";
-import { markOpened, articleAction } from "../store.js";
+import { markOpened, articleAction, deferLess } from "../store.js";
 
 const PICTURE_LIMIT = 300;
 const pictures = new Map();
@@ -71,10 +71,17 @@ function meta(article) {
   return el("span", { class: "supporting article-meta", text: ago(article.published) });
 }
 
-async function act(article, action) {
+async function act(article, action, mode) {
+  if (action === "less") {
+    const pending = deferLess(article);
+    snackbar(t("lessDone"), t("undo"), () => pending.undo(), () => pending.commit());
+    return true;
+  }
   try {
     await articleAction(article, action);
-    if (action === "less") snackbar(t("lessDone"));
+    if (action === "unsave" && mode === "saved") {
+      snackbar(t("unsaved"), t("undo"), () => articleAction(article, "save").catch(() => snackbar(t("actionFailed"))));
+    }
     return true;
   } catch {
     snackbar(t("actionFailed"));
@@ -82,13 +89,16 @@ async function act(article, action) {
   }
 }
 
-function thumbnail(article, row) {
+function thumbnail(article, row, index) {
   if (!article.image || broken.has(article.image)) return null;
   row.classList.add("with-image");
-  return picture(`image:${article.id}`, article.image, { class: "article-image", width: 96, height: 96, loading: "lazy" }, () => row.classList.remove("with-image"));
+  const props = { class: "article-image", width: 96, height: 96 };
+  if (index === 0) props.fetchPriority = "high";
+  else if (index >= 3) props.loading = "lazy";
+  return picture(`image:${article.id}`, article.image, props, () => row.classList.remove("with-image"));
 }
 
-function articleRow(article, mode) {
+function articleRow(article, mode, index) {
   const content = el("div", { class: article.opened ? "list-item article read" : "list-item article", "data-id": article.id });
   let saving = false;
   content.append(
@@ -96,7 +106,7 @@ function articleRow(article, mode) {
       source(article),
       el("span", { class: "article-title", text: article.title }),
       meta(article),
-      thumbnail(article, content)
+      thumbnail(article, content, index)
     ]),
     el("div", { class: "article-actions" }, [
       mode === "foryou" ? iconButton("thumbDown", t("lessLikeThis"), (event) => event.currentTarget.closest(".swipe").dismiss()) : null,
@@ -108,7 +118,7 @@ function articleRow(article, mode) {
           if (saving) return;
           saving = true;
           try {
-            await act(article, article.saved ? "unsave" : "save");
+            await act(article, article.saved ? "unsave" : "save", mode);
           } finally {
             saving = false;
           }
@@ -117,9 +127,9 @@ function articleRow(article, mode) {
       )
     ])
   );
-  if (mode === "foryou") return swipeAction(content, "thumbDown", () => act(article, "less"));
-  if (mode === "saved") return swipeAction(content, "bookmarkRemove", () => act(article, "unsave"));
+  if (mode === "foryou") return swipeAction(content, "thumbDown", () => act(article, "less", mode));
+  if (mode === "saved") return swipeAction(content, "bookmarkRemove", () => act(article, "unsave", mode));
   return content;
 }
 
-export const articleList = (items, mode) => el("div", { class: "list" }, items.map((article) => articleRow(article, mode)));
+export const articleList = (items, mode, offset = 0) => el("div", { class: "list" }, items.map((article, index) => articleRow(article, mode, offset + index)));

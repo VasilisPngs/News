@@ -58,6 +58,8 @@ const STRINGS = {
 
   lessLikeThis: "Λιγότερα σαν αυτό",
   lessDone: "Θα βλέπετε λιγότερα τέτοια",
+  unsaved: "Αφαιρέθηκε από τα αποθηκευμένα",
+  undo: "Αναίρεση",
 
   settingsTitle: "Ρυθμίσεις",
   content: "Περιεχόμενο",

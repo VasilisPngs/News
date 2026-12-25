@@ -6,7 +6,7 @@ const IMAGE_EXT = /\.(jpe?g|png|webp|avif|gif)(\?|#|$)/i;
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_BYTES = 2_000_000;
 const HEAD_MAX_BYTES = 200_000;
-const AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15";
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 const FEED_TYPES = /application\/(rss|atom)\+xml/i;
 const GUESSES = ["/feed", "/rss", "/rss.xml", "/feed.xml", "/atom.xml", "/index.xml", "/feed/"];
@@ -72,10 +72,22 @@ function attribute(element, name) {
 
 const TRACKING_PARAM = /^(?:utm_[a-z0-9_]+|mc_[a-z]+|pk_[a-z]+|mtm_[a-z]+|fbclid|gclid|gclsrc|gbraid|wbraid|dclid|msclkid|twclid|yclid|igshid|igsh|srsltid|_hsenc|_hsmi|mkt_tok|guccounter|guce_referrer(?:_sig)?|ref_src|ref_url|cmpid|ncid|ocid|icid|fb_action_ids|fb_action_types|fb_source|fb_ref)$/i;
 
+function isPublicHost(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+  if (!host || host.includes(":") || !host.includes(".") || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false;
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b, c, d] = ipv4.slice(1).map(Number);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224) return false;
+  }
+  return true;
+}
+
 function absolute(link, base) {
   try {
     const url = new URL(link, base);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+    return (url.protocol === "https:" || url.protocol === "http:") && isPublicHost(url.hostname) ? url.href : "";
   } catch {
     return "";
   }
@@ -84,7 +96,7 @@ function absolute(link, base) {
 function canonical(link, base) {
   try {
     const url = new URL(link, base);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || !isPublicHost(url.hostname)) return "";
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
       if (TRACKING_PARAM.test(key)) url.searchParams.delete(key);
