@@ -72,7 +72,7 @@ const sessionRoot = new WeakMap();
 
 function readBookmark(request) {
   const header = request.headers.get("cookie") || "";
-  const match = header.match(/(?:^|;\s*)(?:__Secure-)?d1_bookmark=([0-9a-zA-Z_-]{8,128})(?:;|$)/);
+  const match = header.match(/(?:^|;\s*)__Secure-d1_bookmark=([0-9a-zA-Z_-]{8,128})(?:;|$)/);
   return match ? match[1] : null;
 }
 

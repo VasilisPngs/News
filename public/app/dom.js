@@ -81,7 +81,7 @@ function ripple(host, x, y) {
 addEventListener("pointerdown", (event) => {
   const target = event.button ? null : event.target.closest(PRESSABLE);
   if (!target || target.matches(":disabled")) return;
-  const host = target.matches(".nav-item") ? (matchMedia("(min-width: 1600px)").matches ? target : target.querySelector(".nav-indicator")) : target.matches(".manage > .grow, .article-link") ? target.parentElement : target;
+  const host = target.matches(".nav-item") ? (matchMedia("(width >= 1600px)").matches ? target : target.querySelector(".nav-indicator")) : target.matches(".manage > .grow, .article-link") ? target.parentElement : target;
   const stop = new AbortController();
   let release = null;
   let timer = 0;
@@ -586,17 +586,15 @@ export function pageHead(title, subtitle) {
 
 export function setFab(spec) {
   const host = document.getElementById("fab-host");
-  if (!host) return;
   if (!spec) return host.replaceChildren();
-  const { icon: symbol, label, onClick, extended = false, disabled = false } = spec;
+  const { icon: symbol, label, onClick } = spec;
   host.replaceChildren(
     el(
       "button",
       {
-        class: extended ? "fab extended" : "fab",
+        class: "fab",
         type: "button",
         ariaLabel: label,
-        disabled,
         onclick: onClick
       },
       [icon(symbol), el("span", { class: "fab-label", ariaHidden: "true", text: label })]

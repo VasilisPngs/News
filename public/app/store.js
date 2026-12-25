@@ -366,11 +366,8 @@ export async function articleAction(article, action) {
     }
     throw error;
   }
-  if (action === "less") {
-    sessionOpened.delete(article.id);
-    patch((items, key) => (key === "foryou" ? items.filter((item) => item.id !== article.id) : items));
-  } else if (action === "unsave") {
+  if (action === "unsave") {
     patch((items, key) => (key === "saved" ? items.filter((item) => item.id !== article.id) : items));
   }
-  if (action === "save" || action === "unsave") loadFeed("saved", null, true).catch(() => {});
+  loadFeed("saved", null, true).catch(() => {});
 }

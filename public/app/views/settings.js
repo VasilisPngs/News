@@ -71,7 +71,7 @@ function manageList(container, title, rows, empty, fab) {
   container.dataset.title = title;
   container.append(pageHead(title));
   if (rows.children.length) {
-    if (fab) setFab(fab);
+    setFab(fab);
     return container.append(section(null, rows));
   }
   empty.classList.add("page");
