@@ -653,7 +653,7 @@ async function imageRoute(request, env) {
   if (!source) return json({ error: "not_found" }, 404);
   const host = imageHost(source);
   const now = Date.now();
-  const redirect = () => new Response(null, { status: 302, headers: { location: source, "cache-control": "private, max-age=86400" } });
+  const redirect = () => new Response(null, { status: 302, headers: { location: source, "cache-control": "private, max-age=86400", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } });
   if (skipResize(host, now)) return redirect();
   const accept = request.headers.get("accept") || "";
   const format = /image\/avif/.test(accept) ? "avif" : /image\/webp/.test(accept) ? "webp" : null;

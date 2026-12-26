@@ -188,6 +188,10 @@ export async function download(url, headers = {}, head = false) {
     redirect: "follow",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
   });
+  if (response.url && !absolute(response.url)) {
+    await response.body?.cancel();
+    return { status: 400, text: "", url };
+  }
   if (response.status === 304) return { status: 304, text: "", url: response.url || url };
   const limit = head ? HEAD_MAX_BYTES : MAX_BYTES;
   const length = Number(response.headers.get("content-length"));

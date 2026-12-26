@@ -607,6 +607,13 @@ let snackbarTimer = 0;
 let snackbarRun = 0;
 let snackbarActive = false;
 let snackbarDismiss = null;
+let snackbarDrop = null;
+
+export function clearDeferredSnackbar() {
+  if (!snackbarDismiss) return;
+  snackbarDismiss = null;
+  snackbarDrop?.();
+}
 
 function showBar(node) {
   const host = document.getElementById("snackbar-host");
@@ -658,24 +665,34 @@ export function snackbar(message, action, onAction, onDismiss) {
   let remaining = action ? 6000 : 4000;
   let started = 0;
   let paused = false;
+  let done = false;
   const drop = () => {
     if (run !== snackbarRun) return;
+    clearTimeout(snackbarTimer);
     node.remove();
     snackbarTimer = 0;
     snackbarActive = false;
+    snackbarDismiss = null;
+    snackbarDrop = null;
     restorePersistent();
   };
+  snackbarDrop = drop;
   const dismiss = (commit) => {
-    if (run !== snackbarRun) return;
+    if (done || run !== snackbarRun) return false;
+    done = true;
     clearTimeout(snackbarTimer);
     snackbarTimer = 0;
     const flush = snackbarDismiss;
     snackbarDismiss = null;
     if (commit && flush) flush();
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return drop();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      drop();
+      return true;
+    }
     node.classList.add("leaving");
     node.addEventListener("transitionend", drop, { once: true });
     setTimeout(drop, 600);
+    return true;
   };
   const schedule = () => {
     if (paused || run !== snackbarRun) return;
@@ -698,8 +715,7 @@ export function snackbar(message, action, onAction, onDismiss) {
     message,
     action,
     () => {
-      dismiss(false);
-      onAction?.();
+      if (dismiss(false)) onAction?.();
     },
     action ? { onpointerenter: pause, onpointerleave: resume, onfocusin: pause, onfocusout: resume } : {}
   );

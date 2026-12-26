@@ -274,7 +274,10 @@ function beacon(payload, path = "/api/article") {
 export const markSeen = (ids) => beacon({ ids }, "/api/seen");
 
 export async function pullRefresh(tab, source) {
-  if (tab === "foryou") sessionOpened.clear();
+  if (tab === "foryou") {
+    sessionOpened.clear();
+    await flushPendingLess();
+  }
   await post("/api/refresh", { tab }, SLOW_TIMEOUT_MS).catch(() => {});
   for (const key of [...feeds.keys()]) {
     if (key.includes("?")) feeds.delete(key);
@@ -316,7 +319,8 @@ export function finishDwell(minimum = 0) {
 const pendingLess = new Map();
 
 export function flushPendingLess(useBeacon = false) {
-  for (const entry of [...pendingLess.values()]) entry.commit(useBeacon);
+  const tasks = [...pendingLess.values()].map((entry) => entry.commit(useBeacon));
+  return useBeacon ? undefined : Promise.all(tasks);
 }
 
 export function deferLess(article) {
@@ -331,7 +335,7 @@ export function deferLess(article) {
       settled = true;
       pendingLess.delete(article.id);
       if (useBeacon) beacon({ id: article.id, action: "less" });
-      else post("/api/article", { id: article.id, action: "less" }).catch(() => {});
+      else return post("/api/article", { id: article.id, action: "less" }).catch(() => {});
     },
     undo: () => {
       if (settled) return;

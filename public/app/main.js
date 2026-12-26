@@ -1,4 +1,4 @@
-import { setFab, startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar } from "./dom.js";
+import { setFab, startTooltips, startArrowKeys, keepFocus, closeDialogs, persistentSnackbar, clearDeferredSnackbar } from "./dom.js";
 import { startShell, scrollViewTop, watchBars } from "./shell.js";
 import { appState, storeEvents, status, loadState, loadFeed, startDwell, finishDwell, pullRefresh, flushPendingLess } from "./store.js";
 import { currentRoute, navigation, startRouter } from "./router.js";
@@ -97,6 +97,7 @@ function render(force = false) {
     const pullable = (route.name === "foryou" && appState().topics.length > 0) || (route.name === "sources" && appState().sources.length > 0);
     setPull(pullable ? route.name : null, () => {
       clearBrokenPictures();
+      if (route.name === "foryou") clearDeferredSnackbar();
       return pullRefresh(route.name, readLocal("news.source"));
     });
     if (changed) {
@@ -234,6 +235,7 @@ function boot() {
     if (document.visibilityState === "hidden") {
       startDwell();
       flushPendingLess(true);
+      clearDeferredSnackbar();
     } else {
       finishDwell();
     }
